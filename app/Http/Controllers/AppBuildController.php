@@ -8,7 +8,6 @@ use App\Models\AppProject;
 use App\Services\BuildService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use ZipArchive;
 
 class AppBuildController extends Controller
@@ -20,59 +19,110 @@ class AppBuildController extends Controller
      */
     public function store(Request $request, AppProject $project)
     {
-        $format = $request->input('format', 'onedir');
-        if (!in_array($format, ['onedir', 'onefile'])) {
+        $format = (string) $request->input('format', 'onedir');
+        if (!in_array($format, ['onedir', 'onefile'], true)) {
             $format = 'onedir';
         }
 
-        $build = $this->buildService->createBuild($project, $format);
+        $cleanBuild = $request->boolean('clean_build');
+        // Async queue is the default normal path; sync is explicit opt-in via run_sync (or legacy sync).
+        $isSync = $request->boolean('run_sync') || $request->boolean('sync');
+        $executionMode = $isSync ? 'sync' : 'async';
 
-        // Check if queue driver is sync or if user requested direct build
-        $isSync = config('queue.default') === 'sync' || $request->boolean('sync');
+        $build = $this->buildService->createBuild(
+            project: $project,
+            format: $format,
+            cleanBuild: $cleanBuild,
+            executionMode: $executionMode,
+        );
 
         if ($isSync) {
-            $this->buildService->executeBuild($build);
+            $build = $this->buildService->executeBuild($build);
         } else {
             BuildApplicationJob::dispatch($build);
         }
 
+        $freshBuild = $build->fresh();
+        $queueName = (string) config('application-builder.queue_name', 'builds');
+
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Proses build telah dimulai.',
-                'build_id' => $build->id,
-                'status' => $build->fresh()->status,
+                'message' => $isSync
+                    ? "Build #{$freshBuild->id} ({$format}, Sync) selesai dengan status {$freshBuild->status}."
+                    : "Build #{$freshBuild->id} ({$format}) masuk antrean queue '{$queueName}'.",
+                'build_id' => $freshBuild->id,
+                'status' => $freshBuild->status,
+                'execution_mode' => $freshBuild->execution_mode,
+                'clean_build' => (bool) $freshBuild->clean_build,
+                'queue' => $isSync ? null : $queueName,
             ]);
         }
 
+        if ($isSync) {
+            $flashType = $freshBuild->isSuccessful() ? 'success' : 'error';
+            $flashMessage = $freshBuild->isSuccessful()
+                ? "Build #{$freshBuild->id} ({$format}, Sync) selesai berhasil."
+                : "Build #{$freshBuild->id} ({$format}, Sync) gagal: " . ($freshBuild->error_message ?: 'periksa log build.');
+
+            return redirect()
+                ->route('builder.projects.show', $project)
+                ->with($flashType, $flashMessage);
+        }
+
+        $cleanNote = $cleanBuild ? ', Clean Build' : '';
+
         return redirect()
             ->route('builder.projects.show', $project)
-            ->with('success', "Build #{$build->id} ({$format}) sedang diproses!");
+            ->with(
+                'success',
+                "Build #{$freshBuild->id} ({$format}{$cleanNote}) masuk antrean queue '{$queueName}'. Jalankan worker queue jika belum aktif."
+            );
     }
 
     /**
-     * Get JSON status and sanitized log excerpt for real-time polling.
+     * Get JSON status, live log excerpt, and build telemetry for real-time polling.
      */
     public function status(AppBuild $build)
     {
         $logContent = '';
         if ($build->log_path && File::exists($build->log_path)) {
-            $lines = file($build->log_path, FILE_IGNORE_NEW_LINES);
+            $lines = @file($build->log_path, FILE_IGNORE_NEW_LINES) ?: [];
             $totalLines = count($lines);
-            // Return last 60 lines for smooth log viewing
-            $recentLines = array_slice($lines, max(0, $totalLines - 60));
+            $recentLines = array_slice($lines, max(0, $totalLines - 80));
             $logContent = implode("\n", $recentLines);
         }
+
+        $hasArtifact = !empty($build->artifact_path) && File::exists($build->artifact_path);
+        $downloadUrl = ($build->isSuccessful() && $hasArtifact)
+            ? route('builder.builds.download', $build)
+            : null;
 
         return response()->json([
             'id' => $build->id,
             'status' => $build->status,
             'format' => $build->format,
+            'execution_mode' => $build->execution_mode ?? 'async',
+            'clean_build' => (bool) $build->clean_build,
+            'cache_hit' => $build->cache_hit,
+            'cache_key' => $build->cache_key,
+            'analysis_duration_ms' => $build->analysis_duration_ms,
+            'packaging_duration_ms' => $build->packaging_duration_ms,
+            'total_duration_ms' => $build->total_duration_ms,
+            'artifact_size_bytes' => $build->artifact_size_bytes,
+            'formatted_analysis_duration' => $build->formatted_analysis_duration,
+            'formatted_packaging_duration' => $build->formatted_packaging_duration,
+            'formatted_total_duration' => $build->formatted_total_duration,
+            'formatted_artifact_size' => $build->formatted_artifact_size,
+            'telemetry' => $build->telemetry,
             'started_at' => $build->started_at?->toIso8601String(),
             'finished_at' => $build->finished_at?->toIso8601String(),
+            'started_at_formatted' => $build->started_at?->format('H:i:s d/m/Y'),
+            'finished_at_formatted' => $build->finished_at?->format('H:i:s d/m/Y'),
             'exit_code' => $build->exit_code,
             'error_message' => $build->error_message,
-            'has_artifact' => !empty($build->artifact_path) && File::exists($build->artifact_path),
+            'has_artifact' => $hasArtifact,
+            'download_url' => $downloadUrl,
             'log' => $logContent,
         ]);
     }

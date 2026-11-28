@@ -143,8 +143,14 @@ class ManagedAppController extends Controller
         $format = in_array($request->input('format'), ['onedir', 'onefile'], true)
             ? (string) $request->input('format')
             : 'onedir';
+        $cleanBuild = $request->boolean('clean_build');
 
-        $build = $this->buildService->createBuild($managedApp->project, $format);
+        $build = $this->buildService->createBuild(
+            project: $managedApp->project,
+            format: $format,
+            cleanBuild: $cleanBuild,
+            executionMode: 'async',
+        );
         $managedApp->update(['build_status' => 'queued']);
 
         BuildApplicationJob::dispatch($build);
@@ -154,7 +160,12 @@ class ManagedAppController extends Controller
             message: "Admin memicu build EXE (#{$build->id}, format {$format}) untuk '{$managedApp->name}'.",
             serviceKey: 'build_engine',
             app: $managedApp,
-            context: ['build_id' => $build->id, 'format' => $format],
+            context: [
+                'build_id' => $build->id,
+                'format' => $format,
+                'clean_build' => $cleanBuild,
+                'execution_mode' => 'async',
+            ],
         );
 
         return redirect()

@@ -5,6 +5,7 @@ use App\Http\Controllers\AppEditorController;
 use App\Http\Controllers\AppProjectController;
 use App\Http\Controllers\Auth\AdminAuthController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\LiveSyncController;
 use App\Http\Controllers\Remote\AppDeviceController;
 use App\Http\Controllers\Remote\AppReleaseController;
 use App\Http\Controllers\Remote\CaptureRuleController;
@@ -20,6 +21,7 @@ Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
 Route::get('/dashboard', [DashboardController::class, 'index']);
 Route::get('/folders', [DashboardController::class, 'folders'])->name('folders.index');
 Route::post('/api/folders', [DashboardController::class, 'storeFolder'])->name('folders.store');
+Route::get('/api/live-sync/revision', [LiveSyncController::class, 'revision'])->name('live-sync.revision');
 
 /*
 |--------------------------------------------------------------------------
@@ -45,6 +47,14 @@ Route::prefix('builder')->name('builder.')->group(function () {
     Route::get('/projects/{project}/editor', [AppEditorController::class, 'show'])->name('editor.show');
     Route::post('/projects/{project}/editor', [AppEditorController::class, 'save'])->name('editor.save');
 
+    // Local Reusable Custom Icon Library
+    Route::get('/icons/{filename}', [AppProjectController::class, 'previewIcon'])
+        ->where('filename', '[A-Za-z0-9._-]+\.ico')
+        ->name('icons.preview');
+    Route::delete('/icons/{filename}', [AppProjectController::class, 'destroyIcon'])
+        ->where('filename', '[A-Za-z0-9._-]+\.ico')
+        ->name('icons.destroy');
+
     // Supabase Resource Manager (Cleanup & Sync)
     Route::get('/resources/stats', [SupabaseResourceController::class, 'stats'])->name('resources.stats');
     Route::post('/resources/cleanup', [SupabaseResourceController::class, 'cleanup'])->name('resources.cleanup');
@@ -68,6 +78,9 @@ Route::prefix('remote')
     ->middleware(['auth'])
     ->name('remote.')
     ->group(function () {
+        // Live Sync Revision Endpoint
+        Route::get('/live-sync/revision', [LiveSyncController::class, 'remoteRevision'])->name('live-sync.revision');
+
         // 1. Application Manager
         Route::get('/apps', [ManagedAppController::class, 'index'])->name('apps.index');
         Route::post('/apps', [ManagedAppController::class, 'store'])->name('apps.store');

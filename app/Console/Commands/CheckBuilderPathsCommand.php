@@ -30,21 +30,42 @@ class CheckBuilderPathsCommand extends Command
 
         $paths = config('application-builder.paths', []);
         $pythonBinary = config('application-builder.python', 'python');
-        $timeout = config('application-builder.build_timeout', 3600);
+        $timeout = (int) config('application-builder.build_timeout', 3600);
+        $queueName = (string) config('application-builder.queue_name', 'builds');
+        $autoCreateKeys = ['cache', 'specs', 'workspace', 'builds', 'logs', 'temp'];
 
         $results = [
             'status' => 'ok',
             'paths' => [],
             'runtime' => [],
+            'queue' => [
+                'connection' => config('queue.default'),
+                'queue_name' => $queueName,
+                'retry_after' => (int) config('queue.connections.database.retry_after', 3900),
+                'build_timeout' => $timeout,
+            ],
             'errors' => [],
         ];
 
         $hasError = false;
 
-        // 1. Periksa seluruh direktori yang terdaftar
+        // 1. Periksa seluruh direktori yang terdaftar (auto-create direktori runtime writable bila belum ada)
         foreach ($paths as $key => $path) {
-            $normalizedPath = str_replace('\\', '/', $path);
-            $exists = file_exists($path) && is_dir($path);
+            $normalizedPath = str_replace('\\', '/', (string) $path);
+            $exists = $path !== '' && file_exists($path) && is_dir($path);
+            $created = false;
+
+            if (!$exists && $path !== '' && in_array($key, $autoCreateKeys, true)) {
+                try {
+                    if (@mkdir($path, 0755, true) || is_dir($path)) {
+                        $exists = is_dir($path);
+                        $created = $exists;
+                    }
+                } catch (\Throwable) {
+                    $exists = is_dir($path);
+                }
+            }
+
             $isWritable = $exists && is_writable($path);
 
             $check = [
@@ -52,6 +73,7 @@ class CheckBuilderPathsCommand extends Command
                 'path' => $normalizedPath,
                 'exists' => $exists,
                 'writable' => $isWritable,
+                'created' => $created,
             ];
 
             if (!$exists) {
@@ -59,7 +81,7 @@ class CheckBuilderPathsCommand extends Command
                 $results['errors'][] = "Path '{$key}' tidak ditemukan di: {$normalizedPath}";
                 $this->error("[-] {$key}: TIDAK DITEMUKAN ({$normalizedPath})");
             } else {
-                $statusMsg = "[+] {$key}: DITEMUKAN";
+                $statusMsg = $created ? "[+] {$key}: DIBUAT OTOMATIS" : "[+] {$key}: DITEMUKAN";
                 if ($key !== 'template' && !$isWritable) {
                     $hasError = true;
                     $results['errors'][] = "Path '{$key}' tidak dapat ditulisi (read-only): {$normalizedPath}";
@@ -72,6 +94,10 @@ class CheckBuilderPathsCommand extends Command
 
             $results['paths'][$key] = $check;
         }
+
+        $queueConn = (string) ($results['queue']['connection'] ?? 'database');
+        $retryAfter = (int) ($results['queue']['retry_after'] ?? 0);
+        $this->line("[+] Queue: {$queueConn} (queue={$queueName}, retry_after={$retryAfter}s, build_timeout={$timeout}s)");
 
         // 2. Periksa integritas template LoveYou (harus memiliki entry point & config.ini)
         $templatePath = $paths['template'] ?? '';

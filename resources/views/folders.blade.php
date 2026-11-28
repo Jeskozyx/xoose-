@@ -1,6 +1,6 @@
 {{--
     ==========================================================================
-    Halaman Folders Detail — Galeri Tangkapan Layar (hasil_ss) Realtime
+    Halaman Folders Detail - Galeri Tangkapan Layar (hasil_ss) Realtime
     Terkonfigurasi Terisolasi per User (user_name)
     Path: resources/views/folders.blade.php
     Extends: layouts.app (memuat sidebar, vite css/js, dll.)
@@ -9,12 +9,35 @@
 
 @extends('layouts.app')
 
-@section('title', config('app.name', 'Xoose') . ' — Folders (' . $folderName . ')')
+@section('title', config('app.name', 'Xoose') . ' - Folders (' . $folderName . ')')
 
 @php
     $activeMenu = 'folders';
+    $folders = $folders ?? [];
+    $screenshots = $screenshots ?? [];
+    $activeWindows = $activeWindows ?? [];
     $isAllFolders = ($folderName === 'all' || $folderName === 'hasil_ss');
     $displayFolderTitle = $isAllFolders ? 'Semua User' : $folderName;
+    $totalAllFolderItems = collect($folders)->sum(fn ($f) => (int) ($f['items'] ?? 0));
+
+    $rawSupabaseUrl = trim((string) config('services.supabase.url', ''));
+    $supabaseConfigured = $rawSupabaseUrl !== ''
+        && filter_var($rawSupabaseUrl, FILTER_VALIDATE_URL) !== false
+        && trim((string) config('services.supabase.key', '')) !== '';
+
+    $normalizedSsStatus = strtolower(trim((string) ($folderSsStatus ?? 'active')));
+    $headerStatusDot = match ($normalizedSsStatus) {
+        'failed', 'error', 'offline' => 'bg-[#B5143E]',
+        'pending', 'paused', 'warning' => 'bg-[#A65F0A]',
+        default => 'bg-[#127448]',
+    };
+
+    $fallbackPreviewDataUri = "data:image/svg+xml;charset=UTF-8," . rawurlencode(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">'
+        . '<rect width="640" height="360" fill="#11161C"/>'
+        . '<text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="16">No Preview</text>'
+        . '</svg>'
+    );
 @endphp
 
 @push('styles')
@@ -37,174 +60,218 @@
             visibility: hidden;
             pointer-events: none;
         }
-
-        @keyframes newCardEnter {
-            0% {
-                opacity: 0;
-                transform: translateY(-10px);
-            }
-            100% {
-                opacity: 1;
-                transform: translateY(0);
-            }
-        }
-
-        .new-screenshot-highlight {
-            animation: newCardEnter 0.32s cubic-bezier(0.16, 1, 0.3, 1);
-            border-color: #10B981 !important;
-        }
     </style>
 @endpush
 
 @section('content')
     {{-- =====================================================================
-         TOP BAR — Minimalist Operational Header
+         TOP BAR - Responsif Emerald Studio (zero overflow di mobile 390px+)
          ===================================================================== --}}
-    <header class="flex items-center justify-between gap-4 px-5 sm:px-8 h-[62px] border-b border-[#EAECEF] bg-white shrink-0">
-        <div class="flex items-center gap-3 flex-1 min-w-0 max-w-[540px]">
-            <button
-                type="button"
-                data-sidebar-toggle
-                class="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[#E6E8EC] bg-white text-[#475467] hover:text-[#111315] hover:bg-[#F7F8FA] transition-colors shrink-0 cursor-pointer"
-                aria-label="Toggle Sidebar"
-                title="Collapse / Expand Sidebar (Ctrl+B)"
-            >
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="4" width="18" height="16" rx="2.5"/>
-                    <line x1="9" y1="4" x2="9" y2="20"/>
-                </svg>
-            </button>
-
-            <nav class="hidden md:flex items-center gap-1.5 text-[12.5px] text-[#667085] shrink-0" aria-label="Breadcrumb">
-                <a href="{{ route('dashboard') }}" class="hover:text-[#111315] transition-colors">Overview</a>
-                <span class="text-[#D0D5DD]">/</span>
-                <span class="text-[#111315] font-medium truncate max-w-[140px]">{{ $displayFolderTitle }}</span>
-            </nav>
-
-            <label class="relative flex items-center w-full h-[36px] rounded-lg bg-[#F7F8FA] border border-[#E6E8EC] px-3 gap-2 focus-within:bg-white focus-within:border-[#98A2B3] transition-colors cursor-text">
-                <svg class="w-3.5 h-3.5 text-[#8E959F] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="11" cy="11" r="7"/>
-                    <path d="M20 20L16.2 16.2"/>
-                </svg>
-                <input
-                    id="ss-search-input"
-                    type="text"
-                    placeholder="Cari active window atau nama file..."
-                    autocomplete="off"
-                    class="w-full bg-transparent text-[13px] text-[#111315] placeholder-[#8E959F] focus:outline-none"
-                />
-                <span class="hidden sm:inline-flex items-center shrink-0 select-none">
-                    <kbd class="inline-flex items-center justify-center px-1.5 h-[20px] rounded bg-white border border-[#E4E7EC] font-mono text-[10.5px] text-[#667085]">⌘F</kbd>
-                </span>
-            </label>
-        </div>
-
-        <div class="flex items-center gap-2 shrink-0">
-            {{-- Switcher User / Folder --}}
-            <div class="relative filter-dropdown" data-dropdown="user-switch">
+    <header class="shrink-0 bg-white/95 border-b border-[#E2E7EE] px-4 sm:px-6 lg:px-8 py-2.5 sm:py-3">
+        <div class="max-w-[1360px] mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5 lg:gap-4">
+            {{-- Kiri: Sidebar Trigger + Breadcrumb --}}
+            <div class="order-1 flex items-center gap-2.5 min-w-0">
                 <button
                     type="button"
-                    class="filter-trigger inline-flex items-center gap-1.5 h-[34px] px-3 rounded-lg bg-white hover:bg-[#F7F8FA] border border-[#E6E8EC] text-[12.5px] font-medium text-[#111315] transition-colors cursor-pointer"
-                    title="Ganti User / Folder"
+                    data-sidebar-toggle
+                    data-sidebar-reopen
+                    class="inline-flex items-center justify-center gap-1.5 min-h-[44px] lg:min-h-[40px] px-2.5 sm:px-3 rounded-xl border border-[#7C8794] bg-white hover:bg-[#F6F8FA] active:bg-[#E8EDF2] text-[#11161C] text-[13px] font-semibold transition-colors shrink-0"
+                    aria-label="Buka atau sembunyikan menu navigasi"
+                    aria-controls="app-sidebar"
+                    aria-expanded="false"
+                    title="Tampilkan / sembunyikan sidebar (Ctrl+B)"
                 >
-                    <svg class="w-3.5 h-3.5 text-[#667085]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                    <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="16" rx="2.5"/>
+                        <line x1="9" y1="4" x2="9" y2="20"/>
                     </svg>
-                    <span class="max-w-[90px] sm:max-w-[130px] truncate">{{ $displayFolderTitle }}</span>
-                    <svg class="w-3.5 h-3.5 text-[#8E959F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M6 9l6 6 6-6"/>
-                    </svg>
+                    <span class="lg:hidden">Menu</span>
                 </button>
-                <div class="filter-dropdown-menu hidden absolute right-0 mt-1.5 w-60 bg-white rounded-xl border border-[#E6E8EC] shadow-lg py-1.5 z-30">
-                    <div class="px-3 py-1 text-[10.5px] font-semibold text-[#8E959F] uppercase tracking-[0.07em]">
-                        User Folders
-                    </div>
-                    <div class="max-h-60 overflow-y-auto">
-                        @foreach ($folders as $f)
-                            <a
-                                href="{{ route('folders.index', ['folder' => $f['title']]) }}"
-                                class="flex items-center justify-between gap-2 px-3 py-1.5 text-[12.5px] transition-colors {{ $folderName === $f['title'] ? 'bg-[#F4F5F7] font-semibold text-[#111315]' : 'text-[#475467] hover:bg-[#FAFAFB] hover:text-[#111315]' }}"
-                            >
-                                <span class="truncate">{{ $f['title'] }}</span>
-                                <span class="font-mono text-[11px] text-[#667085] tabular-nums shrink-0">{{ $f['items'] }}</span>
-                            </a>
-                        @endforeach
-                    </div>
-                    <div class="border-t border-[#F0F1F3] my-1"></div>
-                    <a
-                        href="{{ route('folders.index', ['folder' => 'all']) }}"
-                        class="flex items-center justify-between px-3 py-1.5 text-[12.5px] transition-colors {{ $isAllFolders ? 'bg-[#F4F5F7] font-semibold text-[#111315]' : 'text-[#667085] hover:bg-[#FAFAFB] hover:text-[#111315]' }}"
+
+                <nav class="hidden md:flex items-center gap-1.5 text-[13px] text-[#525D6B] shrink-0" aria-label="Breadcrumb">
+                    <a href="{{ route('dashboard') }}" class="font-medium text-[#46505C] hover:text-[#146C43] transition-colors">Overview</a>
+                    <span class="text-[#7C8794]" aria-hidden="true">/</span>
+                    <span class="text-[#11161C] font-semibold truncate max-w-[160px]">{{ $displayFolderTitle }}</span>
+                </nav>
+            </div>
+
+            {{-- Tengah (Baris penuh di mobile & tablet): Search Active Window / Filename --}}
+            <div class="order-3 lg:order-2 w-full lg:flex-1 lg:max-w-[440px]">
+                <label for="ss-search-input" class="sr-only">Cari active window atau nama file tangkapan layar</label>
+                <div class="relative flex items-center w-full min-h-[44px] lg:min-h-[40px] rounded-xl bg-[#F6F8FA] border border-[#7C8794] px-3 gap-2 focus-within:bg-white focus-within:border-[#146C43] focus-within:ring-2 focus-within:ring-[#146C43]/15 transition-all">
+                    <svg class="w-4 h-4 text-[#525D6B] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7"/>
+                        <path d="M20 20L16.2 16.2"/>
+                    </svg>
+                    <input
+                        id="ss-search-input"
+                        type="text"
+                        placeholder="Cari active window atau nama file..."
+                        autocomplete="off"
+                        class="w-full min-w-0 min-h-[44px] lg:min-h-[40px] py-2 bg-transparent text-[13.5px] text-[#11161C] placeholder-[#525D6B] focus:outline-none"
+                    />
+                    <button
+                        type="button"
+                        id="ss-search-clear-btn"
+                        class="hidden items-center justify-center w-11 h-11 lg:w-8 lg:h-8 -mr-2 lg:mr-0 rounded-lg text-[#525D6B] hover:text-[#11161C] hover:bg-[#E8EDF2] transition-colors shrink-0"
+                        aria-label="Hapus kata pencarian"
                     >
-                        <span>Semua User (All)</span>
-                    </a>
+                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                            <path d="M18 6L6 18M6 6l12 12"/>
+                        </svg>
+                    </button>
+                    <span class="hidden sm:inline-flex items-center shrink-0 select-none" aria-hidden="true">
+                        <kbd class="inline-flex items-center justify-center px-1.5 h-[22px] rounded-md bg-white border border-[#CBD3DD] font-mono text-[11px] font-medium text-[#46505C]">Ctrl K</kbd>
+                    </span>
                 </div>
             </div>
 
-            {{-- Status Realtime & Jumlah Screenshot --}}
-            <div
-                id="realtime-status-pill"
-                class="inline-flex items-center gap-2 h-[34px] px-3 rounded-lg border border-[#E6E8EC] bg-[#FAFAFB] text-[12px] font-medium text-[#344054]"
-                title="Supabase Realtime aktif untuk tabel hasil_ss"
-            >
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                <span id="ss-total-count" class="font-mono tabular-nums">{{ count($screenshots) }} ss</span>
-            </div>
+            {{-- Kanan: Switcher Dropdown + Realtime Count Pill + Cleanup --}}
+            <div class="order-2 lg:order-3 flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {{-- Switcher User / Folder Dropdown --}}
+                <div class="relative filter-dropdown" data-dropdown="user-switch">
+                    <button
+                        type="button"
+                        aria-haspopup="true"
+                        aria-expanded="false"
+                        class="filter-trigger inline-flex items-center gap-1.5 min-h-[44px] lg:min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-white hover:bg-[#F6F8FA] active:bg-[#E8EDF2] border border-[#7C8794] text-[12.5px] sm:text-[13px] font-semibold text-[#11161C] transition-colors"
+                        title="Ganti folder pengguna"
+                    >
+                        <svg class="w-4 h-4 text-[#146C43] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                        </svg>
+                        <span class="max-w-[82px] sm:max-w-[130px] truncate">{{ $displayFolderTitle }}</span>
+                        <svg class="w-3.5 h-3.5 text-[#525D6B] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <path d="M6 9l6 6 6-6"/>
+                        </svg>
+                    </button>
+                    <div class="filter-dropdown-menu hidden absolute right-0 mt-1.5 w-60 bg-white rounded-2xl border border-[#E2E7EE] shadow-[0_12px_28px_-12px_rgba(17,22,28,0.22)] py-1.5 z-30">
+                        <div class="px-3.5 py-1.5 text-[11px] font-semibold text-[#525D6B]">
+                            User Folders
+                        </div>
+                        <div class="max-h-60 overflow-y-auto px-1.5 space-y-0.5">
+                            @foreach ($folders as $f)
+                                <a
+                                    href="{{ route('folders.index', ['folder' => $f['title']]) }}"
+                                    @if ($folderName === $f['title']) aria-current="page" @endif
+                                    class="flex items-center justify-between gap-2 min-h-[40px] px-2.5 py-1.5 rounded-xl text-[13px] transition-colors {{ $folderName === $f['title'] ? 'bg-[#ECF7F1] font-semibold text-[#0D5636]' : 'text-[#46505C] hover:bg-[#F6F8FA] hover:text-[#11161C]' }}"
+                                >
+                                    <span class="truncate">{{ $f['title'] }}</span>
+                                    <span class="font-mono text-[11.5px] tabular-nums shrink-0 {{ $folderName === $f['title'] ? 'text-[#0D5636]' : 'text-[#525D6B]' }}">{{ $f['items'] }}</span>
+                                </a>
+                            @endforeach
+                        </div>
+                        <div class="border-t border-[#EDF1F5] my-1.5"></div>
+                        <div class="px-1.5">
+                            <a
+                                href="{{ route('folders.index', ['folder' => 'all']) }}"
+                                @if ($isAllFolders) aria-current="page" @endif
+                                class="flex items-center justify-between min-h-[40px] px-2.5 py-1.5 rounded-xl text-[13px] transition-colors {{ $isAllFolders ? 'bg-[#ECF7F1] font-semibold text-[#0D5636]' : 'text-[#46505C] hover:bg-[#F6F8FA] hover:text-[#11161C]' }}"
+                            >
+                                <span>Semua User (All)</span>
+                                <span class="font-mono text-[11.5px] tabular-nums">{{ $totalAllFolderItems }}</span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
 
-            {{-- Bersihkan Resource Supabase --}}
-            <button
-                type="button"
-                onclick="openCleanupModal('{{ !$isAllFolders ? $folderName : '' }}')"
-                class="inline-flex items-center gap-1.5 h-[34px] px-3 rounded-lg border border-[#E6E8EC] hover:border-rose-200 bg-white hover:bg-rose-50 text-[#475467] hover:text-rose-700 text-[12.5px] font-medium transition-colors cursor-pointer"
-                title="Kelola & bersihkan data screenshot di Supabase"
-            >
-                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="3 6 5 6 21 6"></polyline>
-                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                </svg>
-                <span class="hidden sm:inline">Bersihkan</span>
-            </button>
+                {{-- Status Realtime & Jumlah Screenshot --}}
+                <div
+                    id="realtime-status-pill"
+                    class="inline-flex items-center gap-1.5 sm:gap-2 min-h-[44px] lg:min-h-[40px] px-2.5 sm:px-3 rounded-xl border text-[12px] sm:text-[12.5px] font-semibold {{ $supabaseConfigured ? 'bg-[#ECF7F1] border-[#A7D9BF] text-[#0D5636]' : 'bg-[#FEF7E6] border-[#E7C87E] text-[#8A4B08]' }}"
+                    title="{{ $supabaseConfigured ? 'Supabase Realtime aktif untuk tabel hasil_ss' : 'Konfigurasi Supabase belum aktif' }}"
+                >
+                    <span class="w-2 h-2 rounded-full shrink-0 {{ $supabaseConfigured ? 'bg-[#127448]' : 'bg-[#A65F0A]' }}" aria-hidden="true"></span>
+                    <span id="ss-total-count" class="font-mono tabular-nums">{{ count($screenshots) }} ss</span>
+                </div>
+
+                {{-- Bersihkan Resource Supabase --}}
+                <button
+                    type="button"
+                    onclick="openCleanupModal('{{ !$isAllFolders ? $folderName : '' }}')"
+                    class="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] lg:min-h-[40px] px-2.5 sm:px-3 rounded-xl border border-[#7C8794] hover:border-[#C9244F] bg-white hover:bg-[#FFF1F4] active:bg-[#FFE4EB] text-[#11161C] hover:text-[#B5143E] text-[13px] font-semibold transition-colors"
+                    title="Kelola dan bersihkan data screenshot di Supabase"
+                    aria-label="Bersihkan data screenshot di Supabase"
+                >
+                    <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="3 6 5 6 21 6"/>
+                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                    </svg>
+                    <span class="hidden sm:inline">Bersihkan</span>
+                </button>
+            </div>
         </div>
     </header>
 
     {{-- =====================================================================
          KONTEN UTAMA GALERI TANGKAPAN LAYAR (hasil_ss)
          ===================================================================== --}}
-    <div class="flex-1 overflow-y-auto bg-white">
-        <div class="max-w-[1360px] mx-auto px-5 sm:px-8 py-7 space-y-6">
+    <div class="flex-1 overflow-y-auto bg-[#F5F7F9]">
+        <div class="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-5 sm:space-y-6">
 
-            {{-- Unified Header + Telemetry Panel (Zero Redundancy) --}}
-            <section class="rounded-xl border border-[#E6E8EC] bg-white overflow-hidden" aria-label="Detail Folder & Filter">
+            {{-- Folder Switcher Pills (Quick Access antar User Folder) --}}
+            @if (!empty($folders))
+                <nav aria-label="Pilih folder pengguna" class="flex items-center gap-2 overflow-x-auto pb-1">
+                    <a
+                        href="{{ route('folders.index', ['folder' => 'all']) }}"
+                        @if ($isAllFolders) aria-current="page" @endif
+                        class="inline-flex items-center gap-2 shrink-0 min-h-[44px] sm:min-h-[38px] px-3.5 py-1.5 rounded-xl border text-[13px] font-semibold transition-colors {{ $isAllFolders ? 'bg-[#146C43] border-[#146C43] text-white shadow-[0_2px_8px_-2px_rgba(20,108,67,0.32)]' : 'bg-white border-[#D8E0E9] text-[#46505C] hover:border-[#146C43]/60 hover:text-[#11161C] hover:bg-[#F6F8FA]' }}"
+                    >
+                        <span>Semua User</span>
+                        <span class="inline-flex items-center justify-center min-w-[22px] h-[20px] px-1.5 rounded-md font-mono text-[11px] font-semibold tabular-nums {{ $isAllFolders ? 'bg-[#0A4229]/65 text-white' : 'bg-[#F2F5F8] text-[#46505C]' }}">
+                            {{ $totalAllFolderItems }}
+                        </span>
+                    </a>
+
+                    @foreach ($folders as $f)
+                        @php $isCurrentPill = (!$isAllFolders && $folderName === $f['title']); @endphp
+                        <a
+                            href="{{ route('folders.index', ['folder' => $f['title']]) }}"
+                            @if ($isCurrentPill) aria-current="page" @endif
+                            class="inline-flex items-center gap-2 shrink-0 min-h-[44px] sm:min-h-[38px] px-3.5 py-1.5 rounded-xl border text-[13px] font-semibold transition-colors {{ $isCurrentPill ? 'bg-[#146C43] border-[#146C43] text-white shadow-[0_2px_8px_-2px_rgba(20,108,67,0.32)]' : 'bg-white border-[#D8E0E9] text-[#46505C] hover:border-[#146C43]/60 hover:text-[#11161C] hover:bg-[#F6F8FA]' }}"
+                        >
+                            <span class="max-w-[160px] truncate">{{ $f['title'] }}</span>
+                            <span class="inline-flex items-center justify-center min-w-[22px] h-[20px] px-1.5 rounded-md font-mono text-[11px] font-semibold tabular-nums {{ $isCurrentPill ? 'bg-[#0A4229]/65 text-white' : 'bg-[#F2F5F8] text-[#46505C]' }}">
+                                {{ $f['items'] }}
+                            </span>
+                        </a>
+                    @endforeach
+                </nav>
+            @endif
+
+            {{-- Unified Header + Telemetry Metadata Panel --}}
+            <section class="rounded-2xl border border-[#E2E7EE] bg-white shadow-[0_1px_2px_rgba(17,22,28,0.03)]" aria-label="Detail Folder dan Filter">
                 {{-- Row 1: Identitas Folder + Filter Toolbar --}}
-                <div class="px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div class="p-4 sm:px-6 sm:py-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
                     <div class="min-w-0">
                         <div class="flex flex-wrap items-center gap-2.5">
-                            <h1 id="detail-user-name" class="text-[20px] sm:text-[22px] font-semibold tracking-[-0.02em] text-[#111315] leading-tight truncate">
+                            <h1 id="detail-user-name" class="text-[22px] sm:text-[26px] font-bold tracking-[-0.02em] text-[#11161C] leading-tight truncate">
                                 {{ $displayFolderTitle }}
                             </h1>
 
-                            <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#F4F5F7] border border-[#EAECEF] text-[11px] font-medium text-[#475467]">
-                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11.5px] font-semibold bg-[#ECF7F1] text-[#0D5636] border-[#A7D9BF]">
+                                <span class="w-1.5 h-1.5 rounded-full bg-[#127448] shrink-0" aria-hidden="true"></span>
                                 <span>{{ $isAllFolders ? 'Semua Folder' : 'Terisolasi per User' }}</span>
                             </span>
 
                             @if (!empty($folderUserStatus))
                                 @php $isPositiveStatus = in_array(strtolower($folderUserStatus), ['yes', 'active', 'success']); @endphp
-                                <span id="detail-user-status" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium border {{ $isPositiveStatus ? 'bg-emerald-50 text-emerald-800 border-emerald-200/80' : 'bg-amber-50 text-amber-800 border-amber-200/80' }}">
+                                <span id="detail-user-status" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold border {{ $isPositiveStatus ? 'bg-[#ECF7F1] text-[#0D5636] border-[#A7D9BF]' : 'bg-[#FEF7E6] text-[#8A4B08] border-[#E7C87E]' }}">
                                     <span>Respon: {{ $folderUserStatus }}</span>
                                 </span>
                             @endif
                         </div>
 
-                        <p class="text-[12.5px] text-[#667085] mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <p class="text-[13px] text-[#46505C] mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 leading-relaxed">
                             @if (!$isAllFolders)
-                                <span>Stream <code class="font-mono text-[11.5px] text-[#344054]">hasil_ss</code> terfilter khusus <strong class="font-medium text-[#111315]">{{ $folderName }}</strong></span>
+                                <span>Stream <code class="font-mono text-[12px] px-1.5 py-0.5 rounded bg-[#F2F5F8] text-[#11161C]">hasil_ss</code> terfilter khusus <strong class="font-semibold text-[#11161C]">{{ $folderName }}</strong></span>
                             @else
-                                <span>Menampilkan seluruh tangkapan layar dari tabel <code class="font-mono text-[11.5px] text-[#344054]">hasil_ss</code></span>
+                                <span>Menampilkan seluruh tangkapan layar dari tabel <code class="font-mono text-[12px] px-1.5 py-0.5 rounded bg-[#F2F5F8] text-[#11161C]">hasil_ss</code></span>
                             @endif
 
                             @if (!empty($userResponse['tanggal_date']))
-                                <span class="text-[#D0D5DD]">·</span>
-                                <span>Tanggal target: <span class="font-mono text-[#344054]">{{ $userResponse['tanggal_date'] }}</span></span>
+                                <span class="text-[#7C8794]" aria-hidden="true">|</span>
+                                <span>Tanggal target: <span class="font-mono font-medium text-[#11161C]">{{ $userResponse['tanggal_date'] }}</span></span>
                             @endif
                         </p>
                     </div>
@@ -215,20 +282,22 @@
                         <div class="relative filter-dropdown" data-filter="window">
                             <button
                                 type="button"
-                                class="filter-trigger inline-flex items-center gap-1.5 h-[32px] px-3 rounded-lg bg-[#FAFAFB] hover:bg-[#F2F4F7] border border-[#E6E8EC] text-[12px] transition-colors cursor-pointer"
+                                aria-haspopup="listbox"
+                                aria-expanded="false"
+                                class="filter-trigger inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 rounded-xl bg-white hover:bg-[#F6F8FA] active:bg-[#E8EDF2] border border-[#7C8794] text-[12.5px] transition-colors"
                             >
-                                <span class="text-[#667085]">Window:</span>
-                                <span class="filter-value font-medium text-[#111315] max-w-[110px] truncate">All</span>
-                                <svg class="w-3.5 h-3.5 text-[#8E959F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <span class="text-[#525D6B]">Window:</span>
+                                <span class="filter-value font-semibold text-[#11161C] max-w-[110px] truncate">All</span>
+                                <svg class="w-3.5 h-3.5 text-[#525D6B] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                                     <path d="M6 9l6 6 6-6"/>
                                 </svg>
                             </button>
-                            <div class="filter-dropdown-menu hidden absolute right-0 mt-1.5 w-60 max-h-64 overflow-y-auto bg-white rounded-xl border border-[#E6E8EC] shadow-lg py-1 z-30">
-                                <button type="button" data-value="All" class="filter-option w-full text-left px-3 py-1.5 text-[12px] text-[#111315] hover:bg-[#F7F8FA] font-semibold bg-[#F4F5F7]">
+                            <div class="filter-dropdown-menu hidden absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-60 max-h-64 overflow-y-auto bg-white rounded-2xl border border-[#E2E7EE] shadow-[0_12px_28px_-12px_rgba(17,22,28,0.22)] p-1.5 z-30 space-y-0.5">
+                                <button type="button" data-value="All" class="filter-option w-full text-left min-h-[38px] px-2.5 py-1.5 rounded-xl text-[12.5px] font-semibold bg-[#ECF7F1] text-[#0D5636] hover:bg-[#ECF7F1] transition-colors">
                                     All Windows
                                 </button>
                                 @foreach ($activeWindows as $w)
-                                    <button type="button" data-value="{{ $w }}" class="filter-option w-full text-left px-3 py-1.5 text-[12px] text-[#344054] hover:bg-[#F7F8FA] truncate" title="{{ $w }}">
+                                    <button type="button" data-value="{{ $w }}" class="filter-option w-full text-left min-h-[38px] px-2.5 py-1.5 rounded-xl text-[12.5px] text-[#46505C] hover:bg-[#F6F8FA] hover:text-[#11161C] truncate transition-colors" title="{{ $w }}">
                                         {{ $w }}
                                     </button>
                                 @endforeach
@@ -239,17 +308,19 @@
                         <div class="relative filter-dropdown" data-filter="status">
                             <button
                                 type="button"
-                                class="filter-trigger inline-flex items-center gap-1.5 h-[32px] px-3 rounded-lg bg-[#FAFAFB] hover:bg-[#F2F4F7] border border-[#E6E8EC] text-[12px] transition-colors cursor-pointer"
+                                aria-haspopup="listbox"
+                                aria-expanded="false"
+                                class="filter-trigger inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 rounded-xl bg-white hover:bg-[#F6F8FA] active:bg-[#E8EDF2] border border-[#7C8794] text-[12.5px] transition-colors"
                             >
-                                <span class="text-[#667085]">Status:</span>
-                                <span class="filter-value font-medium text-[#111315]">All</span>
-                                <svg class="w-3.5 h-3.5 text-[#8E959F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <span class="text-[#525D6B]">Status:</span>
+                                <span class="filter-value font-semibold text-[#11161C]">All</span>
+                                <svg class="w-3.5 h-3.5 text-[#525D6B] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                                     <path d="M6 9l6 6 6-6"/>
                                 </svg>
                             </button>
-                            <div class="filter-dropdown-menu hidden absolute right-0 mt-1.5 w-36 bg-white rounded-xl border border-[#E6E8EC] shadow-lg py-1 z-30">
+                            <div class="filter-dropdown-menu hidden absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-40 bg-white rounded-2xl border border-[#E2E7EE] shadow-[0_12px_28px_-12px_rgba(17,22,28,0.22)] p-1.5 z-30 space-y-0.5">
                                 @foreach (['All', 'success', 'pending', 'failed'] as $opt)
-                                    <button type="button" data-value="{{ $opt }}" class="filter-option w-full text-left px-3 py-1.5 text-[12px] text-[#344054] hover:bg-[#F7F8FA] {{ $opt === 'All' ? 'font-semibold bg-[#F4F5F7] text-[#111315]' : '' }}">
+                                    <button type="button" data-value="{{ $opt }}" class="filter-option w-full text-left min-h-[38px] px-2.5 py-1.5 rounded-xl text-[12.5px] transition-colors {{ $opt === 'All' ? 'font-semibold bg-[#ECF7F1] text-[#0D5636]' : 'text-[#46505C] hover:bg-[#F6F8FA] hover:text-[#11161C]' }}">
                                         {{ ucfirst($opt) }}
                                     </button>
                                 @endforeach
@@ -260,19 +331,21 @@
                         <div class="relative filter-dropdown" data-filter="sort">
                             <button
                                 type="button"
-                                class="filter-trigger inline-flex items-center gap-1.5 h-[32px] px-3 rounded-lg bg-[#FAFAFB] hover:bg-[#F2F4F7] border border-[#E6E8EC] text-[12px] transition-colors cursor-pointer"
+                                aria-haspopup="listbox"
+                                aria-expanded="false"
+                                class="filter-trigger inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 rounded-xl bg-white hover:bg-[#F6F8FA] active:bg-[#E8EDF2] border border-[#7C8794] text-[12.5px] transition-colors"
                             >
-                                <span class="text-[#667085]">Urutan:</span>
-                                <span class="filter-value font-medium text-[#111315]">Terbaru</span>
-                                <svg class="w-3.5 h-3.5 text-[#8E959F]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <span class="text-[#525D6B]">Urutan:</span>
+                                <span class="filter-value font-semibold text-[#11161C]">Terbaru</span>
+                                <svg class="w-3.5 h-3.5 text-[#525D6B] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                                     <path d="M6 9l6 6 6-6"/>
                                 </svg>
                             </button>
-                            <div class="filter-dropdown-menu hidden absolute right-0 mt-1.5 w-44 bg-white rounded-xl border border-[#E6E8EC] shadow-lg py-1 z-30">
-                                <button type="button" data-value="newest" data-label="Terbaru" class="filter-option w-full text-left px-3 py-1.5 text-[12px] text-[#111315] hover:bg-[#F7F8FA] font-semibold bg-[#F4F5F7]">
+                            <div class="filter-dropdown-menu hidden absolute right-0 mt-1.5 w-48 bg-white rounded-2xl border border-[#E2E7EE] shadow-[0_12px_28px_-12px_rgba(17,22,28,0.22)] p-1.5 z-30 space-y-0.5">
+                                <button type="button" data-value="newest" data-label="Terbaru" class="filter-option w-full text-left min-h-[38px] px-2.5 py-1.5 rounded-xl text-[12.5px] font-semibold bg-[#ECF7F1] text-[#0D5636] transition-colors">
                                     Terbaru (ID Desc)
                                 </button>
-                                <button type="button" data-value="oldest" data-label="Terlama" class="filter-option w-full text-left px-3 py-1.5 text-[12px] text-[#344054] hover:bg-[#F7F8FA]">
+                                <button type="button" data-value="oldest" data-label="Terlama" class="filter-option w-full text-left min-h-[38px] px-2.5 py-1.5 rounded-xl text-[12.5px] text-[#46505C] hover:bg-[#F6F8FA] hover:text-[#11161C] transition-colors">
                                     Terlama (ID Asc)
                                 </button>
                             </div>
@@ -283,10 +356,10 @@
                             type="button"
                             id="reset-ss-filters"
                             title="Reset semua filter"
-                            aria-label="Reset Filter"
-                            class="inline-flex items-center justify-center w-[32px] h-[32px] rounded-lg bg-white hover:bg-[#F4F5F7] border border-[#E6E8EC] text-[#667085] hover:text-[#111315] transition-colors cursor-pointer"
+                            aria-label="Reset semua filter"
+                            class="inline-flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-[38px] sm:min-h-[38px] rounded-xl bg-white hover:bg-[#F6F8FA] active:bg-[#E8EDF2] border border-[#7C8794] text-[#46505C] hover:text-[#11161C] transition-colors"
                         >
-                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
                                 <path d="M3 3v5h5"/>
                             </svg>
@@ -295,26 +368,26 @@
                 </div>
 
                 {{-- Row 2: Segmented Metadata Strip (Device Name, Resolution, Status) --}}
-                <div class="grid grid-cols-1 sm:grid-cols-3 border-t border-[#EAECEF] bg-[#FAFAFB]/70 divide-y sm:divide-y-0 sm:divide-x divide-[#EAECEF]">
-                    <div class="px-5 py-3 flex items-center justify-between gap-3">
-                        <span class="text-[11.5px] font-medium text-[#667085]">Device Name</span>
-                        <span id="detail-device-name" class="font-mono text-[12.5px] font-medium text-[#111315] truncate transition-colors" title="{{ $folderDeviceName ?? 'Menunggu koneksi device...' }}">
+                <div class="grid grid-cols-1 sm:grid-cols-3 border-t border-[#EDF1F5] bg-[#F6F8FA] rounded-b-2xl divide-y sm:divide-y-0 sm:divide-x divide-[#EDF1F5]">
+                    <div class="px-5 sm:px-6 py-3 flex items-center justify-between gap-3">
+                        <span class="text-[12px] font-semibold text-[#525D6B]">Device Name</span>
+                        <span id="detail-device-name" class="font-mono text-[12.5px] font-semibold text-[#11161C] truncate transition-colors" title="{{ $folderDeviceName ?? 'Menunggu koneksi device...' }}">
                             {{ $folderDeviceName ?? 'Menunggu...' }}
                         </span>
                     </div>
 
-                    <div class="px-5 py-3 flex items-center justify-between gap-3">
-                        <span class="text-[11.5px] font-medium text-[#667085]">Resolution</span>
-                        <span id="detail-resolution" class="font-mono text-[12.5px] font-medium text-[#111315] tabular-nums truncate transition-colors" title="{{ $folderResolution ?? 'Menunggu resolusi...' }}">
+                    <div class="px-5 sm:px-6 py-3 flex items-center justify-between gap-3">
+                        <span class="text-[12px] font-semibold text-[#525D6B]">Resolution</span>
+                        <span id="detail-resolution" class="font-mono text-[12.5px] font-semibold text-[#11161C] tabular-nums truncate transition-colors" title="{{ $folderResolution ?? 'Menunggu resolusi...' }}">
                             {{ $folderResolution ?? 'Menunggu...' }}
                         </span>
                     </div>
 
-                    <div class="px-5 py-3 flex items-center justify-between gap-3">
-                        <span class="text-[11.5px] font-medium text-[#667085]">Status</span>
+                    <div class="px-5 sm:px-6 py-3 flex items-center justify-between gap-3">
+                        <span class="text-[12px] font-semibold text-[#525D6B]">Status</span>
                         <span class="inline-flex items-center gap-1.5 min-w-0">
-                            <span class="w-1.5 h-1.5 rounded-full shrink-0 {{ strtolower($folderSsStatus ?? 'active') === 'failed' ? 'bg-rose-500' : 'bg-emerald-500' }}"></span>
-                            <span id="detail-ss-status" class="text-[12.5px] font-medium capitalize text-[#111315] truncate transition-colors">
+                            <span id="detail-ss-status-dot" class="w-2 h-2 rounded-full shrink-0 {{ $headerStatusDot }}" aria-hidden="true"></span>
+                            <span id="detail-ss-status" class="text-[12.5px] font-semibold capitalize text-[#11161C] truncate transition-colors">
                                 {{ $folderSsStatus ?? 'Active' }}
                             </span>
                         </span>
@@ -325,7 +398,9 @@
             {{-- =================================================================
                  GRID GALLERY SCREENSHOTS
                  ================================================================= --}}
-            <section aria-label="Daftar Tangkapan Layar">
+            <section aria-labelledby="screenshots-gallery-heading">
+                <h2 id="screenshots-gallery-heading" class="sr-only">Daftar Tangkapan Layar</h2>
+
                 <div
                     id="screenshots-grid"
                     class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
@@ -347,15 +422,15 @@
                                 : '-';
                             $status = strtolower($ss['status'] ?? 'success');
                             $statusDot = match ($status) {
-                                'success' => 'bg-emerald-500',
-                                'pending' => 'bg-amber-500',
-                                'failed'  => 'bg-rose-500',
-                                default   => 'bg-[#98A2B3]',
+                                'success' => 'bg-[#127448]',
+                                'pending' => 'bg-[#A65F0A]',
+                                'failed'  => 'bg-[#B5143E]',
+                                default   => 'bg-[#525D6B]',
                             };
                         @endphp
 
                         <article
-                            class="screenshot-card group bg-white rounded-xl border border-[#E6E8EC] hover:border-[#BFC6D0] overflow-hidden flex flex-col transition-colors duration-150"
+                            class="screenshot-card dashboard-card-interactive group bg-white rounded-2xl border border-[#E2E7EE] shadow-[0_1px_2px_rgba(17,22,28,0.03)] hover:border-[#146C43]/65 hover:shadow-[0_10px_24px_-14px_rgba(17,22,28,0.18)] overflow-hidden flex flex-col"
                             data-id="{{ $ss['id'] }}"
                             data-filename="{{ strtolower($filename) }}"
                             data-filename-raw="{{ $filename }}"
@@ -368,69 +443,75 @@
                             data-size="{{ $fileSize }}"
                             data-date="{{ $createdAt }}"
                         >
-                            {{-- Thumbnail --}}
-                            <div class="relative screenshot-img-wrapper w-full bg-[#111315] overflow-hidden cursor-pointer border-b border-[#EAECEF]" data-preview-trigger>
+                            {{-- Thumbnail Preview Trigger (Native Button untuk Keyboard & Focus Return) --}}
+                            <button
+                                type="button"
+                                data-preview-trigger
+                                aria-label="Perbesar tangkapan layar {{ $activeWindow }} ({{ $filename }})"
+                                class="relative block screenshot-img-wrapper w-full bg-[#11161C] overflow-hidden border-b border-[#EDF1F5] text-left focus-visible:outline-2 focus-visible:outline-[#146C43] focus-visible:outline-offset-[-2px]"
+                            >
                                 @if (!empty($imgUrl))
                                     <img
                                         src="{{ $imgUrl }}"
-                                        alt="{{ $filename }}"
+                                        alt="Tangkapan layar {{ $activeWindow }} - {{ $filename }}"
+                                        width="640"
+                                        height="360"
                                         loading="lazy"
                                         class="w-full h-full object-cover object-top"
-                                        onerror="this.onerror=null; this.src='https://placehold.co/600x338/111315/98a2b3?text=No+Preview';"
+                                        onerror="this.onerror=null; this.src='{{ $fallbackPreviewDataUri }}';"
                                     />
                                 @else
-                                    <div class="w-full h-full flex items-center justify-center text-[#8E959F] text-[12px] font-mono">
+                                    <span class="w-full h-full flex items-center justify-center text-[#CBD5E1] text-[12px] font-mono">
                                         No preview
-                                    </div>
+                                    </span>
                                 @endif
 
-                                {{-- Subtle hover preview action --}}
-                                <div class="absolute inset-0 bg-[#111315]/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                                    <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-[#111315] text-[12px] font-medium shadow-sm">
-                                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                {{-- Hover/Focus Preview Pill --}}
+                                <span class="absolute inset-0 bg-[#11161C]/40 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center justify-center" aria-hidden="true">
+                                    <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-[#11161C] text-[12px] font-semibold shadow-sm">
+                                        <svg class="w-3.5 h-3.5 text-[#146C43]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
                                             <circle cx="11" cy="11" r="8"/>
                                             <line x1="21" y1="21" x2="16.65" y2="16.65"/>
                                         </svg>
                                         <span>Perbesar</span>
                                     </span>
-                                </div>
+                                </span>
 
-                                {{-- Resolusi (understated monospace tag) --}}
-                                <div class="absolute bottom-2 right-2">
-                                    <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-[#111315]/75 backdrop-blur-xs text-white/95 font-mono text-[10.5px] tabular-nums">
-                                        {{ $resolution }}
-                                    </span>
-                                </div>
-                            </div>
+                                {{-- Resolusi --}}
+                                <span class="absolute bottom-2 right-2 inline-flex items-center px-2 py-0.5 rounded-md bg-[#11161C]/80 text-white font-mono text-[10.5px] font-medium tabular-nums">
+                                    {{ $resolution }}
+                                </span>
+                            </button>
 
                             {{-- Card Body --}}
-                            <div class="p-3.5 flex-1 flex flex-col justify-between gap-3">
+                            <div class="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-3">
                                 <div class="min-w-0">
-                                    <h3 class="text-[13px] font-semibold text-[#111315] truncate" title="{{ $activeWindow }}">
+                                    <h3 class="text-[13.5px] font-semibold text-[#11161C] group-hover:text-[#146C43] transition-colors truncate" title="{{ $activeWindow }}">
                                         {{ $activeWindow }}
                                     </h3>
-                                    <p class="font-mono text-[11px] text-[#7A818A] truncate mt-0.5" title="{{ $filename }}">
+                                    <p class="font-mono text-[11.5px] text-[#525D6B] truncate mt-0.5" title="{{ $filename }}">
                                         {{ $filename }}
                                     </p>
                                 </div>
 
-                                <div class="pt-2.5 border-t border-[#F2F3F5] flex items-center justify-between gap-2 text-[11px] text-[#667085]">
+                                <div class="pt-2.5 border-t border-[#EDF1F5] flex items-center justify-between gap-2 text-[11.5px] text-[#46505C]">
                                     <div class="flex items-center gap-1.5 min-w-0">
-                                        <span class="w-1.5 h-1.5 rounded-full shrink-0 {{ $statusDot }}" title="Status: {{ $status }}"></span>
+                                        <span class="w-2 h-2 rounded-full shrink-0 {{ $statusDot }}" title="Status: {{ $status }}" aria-hidden="true"></span>
+                                        <span class="sr-only">Status {{ $status }}:</span>
                                         <span class="truncate tabular-nums" title="{{ $fullDateTip }}">{{ $createdAt }}</span>
                                     </div>
 
-                                    <div class="flex items-center gap-1.5 shrink-0">
-                                        <span class="font-mono text-[11px] text-[#344054] tabular-nums">{{ $fileSize }}</span>
+                                    <div class="flex items-center gap-1 shrink-0">
+                                        <span class="font-mono text-[11px] font-medium text-[#46505C] tabular-nums">{{ $fileSize }}</span>
                                         @if (!empty($imgUrl))
                                             <button
                                                 type="button"
-                                                class="copy-url-btn inline-flex items-center justify-center w-6 h-6 rounded-md hover:bg-[#F2F4F7] text-[#667085] hover:text-[#111315] transition-colors cursor-pointer"
+                                                class="copy-url-btn inline-flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 -my-2 -mr-2 sm:my-0 sm:mr-0 rounded-lg hover:bg-[#ECF7F1] text-[#46505C] hover:text-[#146C43] transition-colors"
                                                 data-url="{{ $imgUrl }}"
                                                 title="Salin URL gambar"
-                                                aria-label="Salin URL gambar"
+                                                aria-label="Salin URL gambar {{ $filename }}"
                                             >
-                                                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
                                                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
                                                 </svg>
@@ -441,79 +522,106 @@
                             </div>
                         </article>
                     @empty
-                        <div id="ss-initial-empty" class="col-span-full py-14 px-6 text-center rounded-xl border border-dashed border-[#E4E7EC] bg-[#FAFAFB]/50">
-                            <p class="text-[14px] font-semibold text-[#111315]">
+                        <div id="ss-initial-empty" class="col-span-full py-12 px-6 text-center rounded-2xl border border-[#E2E7EE] bg-white shadow-[0_1px_2px_rgba(17,22,28,0.03)]">
+                            <div class="w-12 h-12 mx-auto rounded-2xl {{ $supabaseConfigured ? 'bg-[#ECF7F1] text-[#146C43]' : 'bg-[#FEF7E6] text-[#8A4B08]' }} flex items-center justify-center mb-3.5" aria-hidden="true">
+                                <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <rect x="3" y="3" width="18" height="18" rx="2.5"/>
+                                    <circle cx="8.5" cy="8.5" r="1.5"/>
+                                    <polyline points="21 15 16 10 5 21"/>
+                                </svg>
+                            </div>
+                            <h3 class="text-[16px] font-bold text-[#11161C]">
                                 Belum ada tangkapan layar untuk {{ $displayFolderTitle }}
+                            </h3>
+                            <p class="text-[13.5px] text-[#46505C] mt-1.5 max-w-md mx-auto leading-relaxed">
+                                @if ($supabaseConfigured)
+                                    Folder ini terisolasi per user. Saat klien LoveYou mengunggah screenshot baru ke <code class="font-mono text-[12px] px-1.5 py-0.5 rounded bg-[#F2F5F8] text-[#11161C]">hasil_ss</code>, gambar akan langsung muncul di sini secara realtime.
+                                @else
+                                    Integrasi Supabase belum dikonfigurasi pada server ini. Lengkapi URL dan API key Supabase untuk memuat stream tangkapan layar.
+                                @endif
                             </p>
-                            <p class="text-[12.5px] text-[#667085] mt-1.5 max-w-md mx-auto leading-relaxed">
-                                Folder ini terisolasi per user. Saat klien LoveYou mengunggah screenshot baru ke <code class="font-mono text-[11.5px] text-[#344054]">hasil_ss</code>, gambar akan langsung muncul di sini secara realtime.
-                            </p>
-                            <div class="mt-4 inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-white border border-[#E6E8EC] text-[12px] text-[#475467]">
-                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                <span>Menunggu stream Supabase Realtime</span>
+                            <div class="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                                <span class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-[12px] font-semibold {{ $supabaseConfigured ? 'bg-[#ECF7F1] border-[#A7D9BF] text-[#0D5636]' : 'bg-[#FEF7E6] border-[#E7C87E] text-[#8A4B08]' }}">
+                                    <span class="w-2 h-2 rounded-full {{ $supabaseConfigured ? 'bg-[#127448]' : 'bg-[#A65F0A]' }}" aria-hidden="true"></span>
+                                    <span>{{ $supabaseConfigured ? 'Menunggu stream Supabase Realtime' : 'Menunggu konfigurasi Supabase' }}</span>
+                                </span>
+                                <a
+                                    href="{{ route('dashboard') }}"
+                                    class="inline-flex items-center justify-center min-h-[44px] sm:min-h-[38px] px-4 rounded-xl border border-[#7C8794] bg-white hover:bg-[#F6F8FA] text-[#11161C] text-[13px] font-semibold transition-colors"
+                                >
+                                    Kembali ke Overview
+                                </a>
                             </div>
                         </div>
                     @endforelse
                 </div>
 
                 {{-- State Kosong Hasil Filter --}}
-                <div id="ss-empty-state" class="hidden py-12 px-6 text-center rounded-xl border border-[#EAECEF] bg-[#FAFAFB]/50 mt-4">
-                    <p class="text-[13.5px] font-medium text-[#111315]">Tidak ada screenshot yang cocok dengan filter</p>
-                    <p class="text-[12.5px] text-[#667085] mt-1">Sesuaikan kata kunci pencarian atau reset filter di atas.</p>
+                <div id="ss-empty-state" class="hidden py-10 px-6 text-center rounded-2xl border border-[#E2E7EE] bg-white shadow-[0_1px_2px_rgba(17,22,28,0.03)] mt-4">
+                    <p class="text-[15px] font-bold text-[#11161C]">Tidak ada screenshot yang cocok dengan filter</p>
+                    <p class="text-[13px] text-[#46505C] mt-1">Sesuaikan kata kunci pencarian atau kembalikan semua filter ke awal.</p>
+                    <button
+                        type="button"
+                        id="empty-reset-ss-filters"
+                        class="mt-4 inline-flex items-center justify-center min-h-[44px] px-4 rounded-xl border border-[#7C8794] bg-white hover:bg-[#F6F8FA] active:bg-[#E8EDF2] text-[13px] font-semibold text-[#11161C] transition-colors"
+                    >
+                        Reset Semua Filter
+                    </button>
                 </div>
             </section>
         </div>
     </div>
 
     {{-- =====================================================================
-         LIGHTBOX MODAL PREVIEW SCREENSHOT (Dengan Navigasi ← / →)
+         LIGHTBOX MODAL PREVIEW SCREENSHOT (Escape + Navigasi Panah + Focus Return)
          ===================================================================== --}}
     <div
         id="lightbox-modal"
-        class="fixed inset-0 z-50 bg-[#0B0D10]/92 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6 is-hidden"
+        class="fixed inset-0 z-50 bg-[#11161C]/92 backdrop-blur-[2px] flex items-center justify-center p-4 sm:p-6 is-hidden"
         role="dialog"
         aria-modal="true"
-        aria-label="Preview Screenshot"
+        aria-labelledby="lb-window"
+        aria-hidden="true"
     >
-        <div class="relative max-w-5xl w-full max-h-[92vh] flex flex-col">
+        <div class="relative max-w-5xl w-full max-h-[92dvh] flex flex-col">
             {{-- Top Info Bar --}}
-            <div class="flex items-center justify-between gap-4 pb-3 text-white">
+            <div class="flex items-center justify-between gap-3 pb-3 text-white">
                 <div class="min-w-0">
-                    <div id="lb-window" class="text-[14px] font-semibold truncate">Window Title</div>
-                    <div id="lb-meta" class="font-mono text-[11.5px] text-white/60 mt-0.5 tabular-nums">1920x1080 · 0 KB · WIB</div>
+                    <div id="lb-window" class="text-[15px] font-semibold text-white truncate">Window Title</div>
+                    <div id="lb-meta" class="font-mono text-[12px] text-[#CBD5E1] mt-0.5 tabular-nums truncate">1920x1080 | 0 KB | WIB</div>
                 </div>
 
-                <div class="flex items-center gap-2 shrink-0">
+                <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
                     <button
                         type="button"
                         id="lb-prev"
-                        class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
-                        title="Sebelumnya (←)"
+                        class="inline-flex items-center justify-center w-11 h-11 sm:w-9 sm:h-9 rounded-xl bg-white/12 hover:bg-white/22 active:bg-white/30 border border-white/20 text-white transition-colors"
+                        title="Sebelumnya (Panah Kiri)"
                         aria-label="Screenshot sebelumnya"
                     >
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M15 18l-6-6 6-6"/>
                         </svg>
                     </button>
                     <button
                         type="button"
                         id="lb-next"
-                        class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
-                        title="Berikutnya (→)"
+                        class="inline-flex items-center justify-center w-11 h-11 sm:w-9 sm:h-9 rounded-xl bg-white/12 hover:bg-white/22 active:bg-white/30 border border-white/20 text-white transition-colors"
+                        title="Berikutnya (Panah Kanan)"
                         aria-label="Screenshot berikutnya"
                     >
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M9 18l6-6-6-6"/>
                         </svg>
                     </button>
                     <button
                         type="button"
                         id="lightbox-close"
-                        class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer ml-1"
-                        title="Tutup (Esc)"
-                        aria-label="Tutup"
+                        class="inline-flex items-center justify-center w-11 h-11 sm:w-9 sm:h-9 rounded-xl bg-white/12 hover:bg-white/22 active:bg-white/30 border border-white/20 text-white transition-colors ml-1"
+                        title="Tutup preview (Esc)"
+                        aria-label="Tutup preview"
                     >
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M18 6L6 18M6 6l12 12"/>
                         </svg>
                     </button>
@@ -521,23 +629,25 @@
             </div>
 
             {{-- Frame Gambar --}}
-            <div class="relative w-full rounded-xl overflow-hidden border border-white/10 bg-black flex items-center justify-center max-h-[76vh]">
+            <div class="relative w-full rounded-2xl overflow-hidden border border-white/15 bg-[#0B0F14] flex items-center justify-center max-h-[72dvh]">
                 <img
                     id="lb-image"
                     src=""
-                    alt="Preview"
-                    class="max-w-full max-h-[76vh] object-contain"
+                    alt="Preview tangkapan layar"
+                    width="1280"
+                    height="720"
+                    class="max-w-full max-h-[72dvh] object-contain"
                 />
             </div>
 
             {{-- Bottom Action Bar --}}
-            <div class="flex items-center justify-between gap-4 pt-3 text-[12px] text-white/70">
-                <span id="lb-filename" class="font-mono truncate">filename.png</span>
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-3 text-[12px] text-[#CBD5E1]">
+                <span id="lb-filename" class="font-mono truncate max-w-full sm:max-w-[55%]">filename.png</span>
                 <div class="flex items-center gap-2 shrink-0">
                     <button
                         type="button"
                         id="lb-copy-url"
-                        class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[12px] font-medium transition-colors cursor-pointer"
+                        class="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 rounded-xl bg-white/12 hover:bg-white/22 active:bg-white/30 border border-white/20 text-white text-[12.5px] font-semibold transition-colors"
                     >
                         Salin URL
                     </button>
@@ -546,10 +656,10 @@
                         href="#"
                         target="_blank"
                         rel="noopener"
-                        class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white text-[#111315] hover:bg-white/90 text-[12px] font-medium transition-colors"
+                        class="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3.5 rounded-xl bg-[#146C43] hover:bg-[#0E5636] active:bg-[#0A4229] text-white text-[12.5px] font-semibold transition-colors"
                     >
                         <span>Buka Asli</span>
-                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
                             <polyline points="15 3 21 3 21 9"/>
                             <line x1="10" y1="14" x2="21" y2="3"/>
@@ -567,12 +677,15 @@
     <script>
         document.addEventListener('DOMContentLoaded', () => {
             const currentFolder = @json($folderName);
+            const fallbackPreviewDataUri = @json($fallbackPreviewDataUri);
             const searchInput = document.getElementById('ss-search-input');
+            const searchClearBtn = document.getElementById('ss-search-clear-btn');
             const grid = document.getElementById('screenshots-grid');
             let cards = Array.from(document.querySelectorAll('.screenshot-card'));
             const emptyState = document.getElementById('ss-empty-state');
             const dropdowns = document.querySelectorAll('.filter-dropdown');
             const resetBtn = document.getElementById('reset-ss-filters');
+            const emptyResetBtn = document.getElementById('empty-reset-ss-filters');
             const countBadge = document.getElementById('ss-total-count');
 
             // Lightbox Modal
@@ -587,6 +700,7 @@
             const lbNext = document.getElementById('lb-next');
             const lbClose = document.getElementById('lightbox-close');
             let currentLightboxCard = null;
+            let lastLightboxTrigger = null;
 
             const filters = {
                 query: '',
@@ -635,7 +749,9 @@
                 if (!box) {
                     box = document.createElement('div');
                     box.id = 'app-toast';
-                    box.className = 'fixed bottom-5 right-5 z-50 px-3.5 py-2.5 rounded-xl bg-[#111315] text-white text-[12.5px] font-medium shadow-lg border border-white/10 transition-all duration-200 opacity-0 translate-y-2 pointer-events-none';
+                    box.setAttribute('role', 'status');
+                    box.setAttribute('aria-live', 'polite');
+                    box.className = 'fixed bottom-5 right-5 z-50 px-3.5 py-2.5 rounded-xl bg-[#11161C] text-white text-[12.5px] font-medium shadow-lg border border-white/15 transition-all duration-200 opacity-0 translate-y-2 pointer-events-none';
                     document.body.appendChild(box);
                 }
                 box.textContent = msg;
@@ -644,6 +760,13 @@
                 box._timer = setTimeout(() => {
                     box.classList.add('opacity-0', 'translate-y-2');
                 }, 3000);
+            };
+
+            const syncSearchClear = () => {
+                if (!searchClearBtn || !searchInput) return;
+                const hasQuery = searchInput.value.trim().length > 0;
+                searchClearBtn.classList.toggle('hidden', !hasQuery);
+                searchClearBtn.classList.toggle('inline-flex', hasQuery);
             };
 
             const applyFilters = () => {
@@ -680,15 +803,39 @@
             if (searchInput) {
                 searchInput.addEventListener('input', (e) => {
                     filters.query = e.target.value;
+                    syncSearchClear();
                     applyFilters();
+                });
+            }
+
+            if (searchClearBtn && searchInput) {
+                searchClearBtn.addEventListener('click', () => {
+                    searchInput.value = '';
+                    filters.query = '';
+                    syncSearchClear();
+                    applyFilters();
+                    searchInput.focus();
                 });
             }
 
             const closeAllDropdowns = () => {
                 dropdowns.forEach((dd) => {
                     const menu = dd.querySelector('.filter-dropdown-menu');
+                    const trigger = dd.querySelector('.filter-trigger');
                     if (menu) menu.classList.add('hidden');
+                    if (trigger) trigger.setAttribute('aria-expanded', 'false');
                 });
+            };
+
+            const setActiveOptionStyle = (menu, activeBtn) => {
+                menu.querySelectorAll('.filter-option').forEach((b) => {
+                    b.classList.remove('font-semibold', 'bg-[#ECF7F1]', 'text-[#0D5636]');
+                    b.classList.add('text-[#46505C]');
+                });
+                if (activeBtn) {
+                    activeBtn.classList.remove('text-[#46505C]');
+                    activeBtn.classList.add('font-semibold', 'bg-[#ECF7F1]', 'text-[#0D5636]');
+                }
             };
 
             dropdowns.forEach((dd) => {
@@ -703,7 +850,10 @@
                     e.stopPropagation();
                     const isHidden = menu.classList.contains('hidden');
                     closeAllDropdowns();
-                    if (isHidden) menu.classList.remove('hidden');
+                    if (isHidden) {
+                        menu.classList.remove('hidden');
+                        trigger.setAttribute('aria-expanded', 'true');
+                    }
                 });
 
                 if (fKey && valLabel) {
@@ -714,11 +864,7 @@
                             valLabel.textContent = optBtn.dataset.label || val;
                             filters[fKey] = val.toLowerCase();
 
-                            menu.querySelectorAll('.filter-option').forEach((b) => {
-                                b.classList.remove('font-semibold', 'bg-[#F4F5F7]', 'text-[#111315]');
-                            });
-                            optBtn.classList.add('font-semibold', 'bg-[#F4F5F7]', 'text-[#111315]');
-
+                            setActiveOptionStyle(menu, optBtn);
                             closeAllDropdowns();
                             applyFilters();
                         });
@@ -728,32 +874,56 @@
 
             document.addEventListener('click', closeAllDropdowns);
 
-            if (resetBtn) {
-                resetBtn.addEventListener('click', () => {
-                    filters.query = '';
-                    filters.window = 'all';
-                    filters.status = 'all';
-                    filters.sort = 'newest';
+            const resetAllFilters = () => {
+                filters.query = '';
+                filters.window = 'all';
+                filters.status = 'all';
+                filters.sort = 'newest';
 
-                    if (searchInput) searchInput.value = '';
-                    dropdowns.forEach((dd) => {
-                        const valLabel = dd.querySelector('.filter-value');
-                        const fKey = dd.dataset.filter;
-                        if (valLabel) {
-                            valLabel.textContent = fKey === 'sort' ? 'Terbaru' : 'All';
-                        }
-                    });
+                if (searchInput) searchInput.value = '';
+                syncSearchClear();
 
-                    applyFilters();
-                    notify('Filter direset');
+                dropdowns.forEach((dd) => {
+                    const valLabel = dd.querySelector('.filter-value');
+                    const fKey = dd.dataset.filter;
+                    const menu = dd.querySelector('.filter-dropdown-menu');
+                    if (valLabel) {
+                        valLabel.textContent = fKey === 'sort' ? 'Terbaru' : 'All';
+                    }
+                    if (menu && fKey) {
+                        const defaultOpt = menu.querySelector('.filter-option');
+                        if (defaultOpt) setActiveOptionStyle(menu, defaultOpt);
+                    }
                 });
+
+                applyFilters();
+                notify('Filter direset');
+            };
+
+            if (resetBtn) {
+                resetBtn.addEventListener('click', resetAllFilters);
+            }
+            if (emptyResetBtn) {
+                emptyResetBtn.addEventListener('click', resetAllFilters);
             }
 
-            // Lightbox modal preview + navigasi antar screenshot
+            // Lightbox modal preview + navigasi antar screenshot + focus trap & return
             const getVisibleCards = () => Array.from(grid.querySelectorAll('.screenshot-card:not(.hidden)'));
 
-            const openLightbox = (card) => {
+            const getLightboxFocusables = () => {
+                if (!lightbox) return [];
+                return Array.from(
+                    lightbox.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')
+                ).filter((el) => el.offsetParent !== null);
+            };
+
+            const openLightbox = (card, triggerEl = null) => {
                 if (!lightbox || !card) return;
+                const wasClosed = lightbox.classList.contains('is-hidden');
+                if (wasClosed) {
+                    lastLightboxTrigger = triggerEl || document.activeElement;
+                }
+
                 currentLightboxCard = card;
                 const img = card.dataset.img || '';
                 const win = card.dataset.windowRaw || card.dataset.window || 'Screenshot';
@@ -762,13 +932,23 @@
                 const date = card.dataset.date || '';
                 const filename = card.dataset.filenameRaw || card.dataset.filename || '';
 
-                if (lbImage) lbImage.src = img;
+                if (lbImage) {
+                    lbImage.src = img || fallbackPreviewDataUri;
+                    lbImage.alt = `Preview tangkapan layar ${win}`;
+                }
                 if (lbWindow) lbWindow.textContent = win;
-                if (lbMeta) lbMeta.textContent = `${res} · ${size} · ${date}`;
+                if (lbMeta) lbMeta.textContent = `${res} | ${size} | ${date}`;
                 if (lbFilename) lbFilename.textContent = filename;
                 if (lbOpenRaw) lbOpenRaw.href = img || '#';
 
                 lightbox.classList.remove('is-hidden');
+                lightbox.setAttribute('aria-hidden', 'false');
+
+                if (wasClosed) {
+                    requestAnimationFrame(() => {
+                        lbClose?.focus();
+                    });
+                }
             };
 
             const navigateLightbox = (delta) => {
@@ -782,14 +962,21 @@
             };
 
             const closeLightbox = () => {
-                if (lightbox) lightbox.classList.add('is-hidden');
+                if (!lightbox || lightbox.classList.contains('is-hidden')) return;
+                lightbox.classList.add('is-hidden');
+                lightbox.setAttribute('aria-hidden', 'true');
                 currentLightboxCard = null;
+
+                if (lastLightboxTrigger && typeof lastLightboxTrigger.focus === 'function') {
+                    lastLightboxTrigger.focus();
+                }
+                lastLightboxTrigger = null;
             };
 
-            document.querySelectorAll('[data-preview-trigger]').forEach((wrapper) => {
-                wrapper.addEventListener('click', () => {
-                    const card = wrapper.closest('.screenshot-card');
-                    openLightbox(card);
+            document.querySelectorAll('[data-preview-trigger]').forEach((triggerEl) => {
+                triggerEl.addEventListener('click', () => {
+                    const card = triggerEl.closest('.screenshot-card');
+                    openLightbox(card, triggerEl);
                 });
             });
 
@@ -828,15 +1015,31 @@
             document.addEventListener('keydown', (e) => {
                 const isLightboxOpen = lightbox && !lightbox.classList.contains('is-hidden');
                 if (e.key === 'Escape') {
-                    closeLightbox();
+                    if (isLightboxOpen) {
+                        e.preventDefault();
+                        closeLightbox();
+                    }
                     closeAllDropdowns();
+                } else if (isLightboxOpen && e.key === 'Tab') {
+                    const focusables = getLightboxFocusables();
+                    if (focusables.length > 0) {
+                        const first = focusables[0];
+                        const last = focusables[focusables.length - 1];
+                        if (e.shiftKey && document.activeElement === first) {
+                            e.preventDefault();
+                            last.focus();
+                        } else if (!e.shiftKey && document.activeElement === last) {
+                            e.preventDefault();
+                            first.focus();
+                        }
+                    }
                 } else if (isLightboxOpen && e.key === 'ArrowLeft') {
                     e.preventDefault();
                     navigateLightbox(-1);
                 } else if (isLightboxOpen && e.key === 'ArrowRight') {
                     e.preventDefault();
                     navigateLightbox(1);
-                } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && searchInput) {
+                } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && searchInput) {
                     e.preventDefault();
                     searchInput.focus();
                     searchInput.select();
@@ -868,8 +1071,8 @@
                 const imgUrl = ss.image_url || '';
 
                 const statusDot = status === 'success'
-                    ? 'bg-emerald-500'
-                    : (status === 'pending' ? 'bg-amber-500' : (status === 'failed' ? 'bg-rose-500' : 'bg-[#98A2B3]'));
+                    ? 'bg-[#127448]'
+                    : (status === 'pending' ? 'bg-[#A65F0A]' : (status === 'failed' ? 'bg-[#B5143E]' : 'bg-[#525D6B]'));
 
                 const safeFilename = escapeHtml(filename);
                 const safeActiveWin = escapeHtml(activeWin);
@@ -878,7 +1081,7 @@
                 const safeImg = escapeHtml(imgUrl);
 
                 const card = document.createElement('article');
-                card.className = 'screenshot-card new-screenshot-highlight group bg-white rounded-xl border border-[#E6E8EC] hover:border-[#BFC6D0] overflow-hidden flex flex-col transition-colors duration-150';
+                card.className = 'screenshot-card dashboard-card-interactive new-screenshot-highlight group bg-white rounded-2xl border border-[#E2E7EE] shadow-[0_1px_2px_rgba(17,22,28,0.03)] hover:border-[#146C43]/65 hover:shadow-[0_10px_24px_-14px_rgba(17,22,28,0.18)] overflow-hidden flex flex-col';
                 card.dataset.id = ss.id;
                 card.dataset.filename = filename.toLowerCase();
                 card.dataset.filenameRaw = filename;
@@ -892,50 +1095,50 @@
                 card.dataset.date = dateWIB;
 
                 card.innerHTML = `
-                    <div class="relative screenshot-img-wrapper w-full bg-[#111315] overflow-hidden cursor-pointer border-b border-[#EAECEF]" data-preview-trigger>
+                    <button type="button" data-preview-trigger aria-label="Perbesar tangkapan layar ${safeActiveWin} (${safeFilename})" class="relative block screenshot-img-wrapper w-full bg-[#11161C] overflow-hidden border-b border-[#EDF1F5] text-left focus-visible:outline-2 focus-visible:outline-[#146C43] focus-visible:outline-offset-[-2px]">
                         <img
-                            src="${safeImg}"
-                            alt="${safeFilename}"
+                            src="${safeImg || fallbackPreviewDataUri}"
+                            alt="Tangkapan layar ${safeActiveWin} - ${safeFilename}"
+                            width="640"
+                            height="360"
                             loading="lazy"
                             class="w-full h-full object-cover object-top"
-                            onerror="this.onerror=null; this.src='https://placehold.co/600x338/111315/98a2b3?text=No+Preview';"
                         />
-                        <div class="absolute inset-0 bg-[#111315]/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-[#111315] text-[12px] font-medium shadow-sm">
-                                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <span class="absolute inset-0 bg-[#11161C]/40 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center justify-center" aria-hidden="true">
+                            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-[#11161C] text-[12px] font-semibold shadow-sm">
+                                <svg class="w-3.5 h-3.5 text-[#146C43]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
                                     <circle cx="11" cy="11" r="8"/>
                                     <line x1="21" y1="21" x2="16.65" y2="16.65"/>
                                 </svg>
                                 <span>Perbesar</span>
                             </span>
-                        </div>
-                        <div class="absolute bottom-2 right-2">
-                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-[#111315]/75 backdrop-blur-xs text-white/95 font-mono text-[10.5px] tabular-nums">
-                                ${safeRes}
-                            </span>
-                        </div>
-                    </div>
-                    <div class="p-3.5 flex-1 flex flex-col justify-between gap-3">
+                        </span>
+                        <span class="absolute bottom-2 right-2 inline-flex items-center px-2 py-0.5 rounded-md bg-[#11161C]/80 text-white font-mono text-[10.5px] font-medium tabular-nums">
+                            ${safeRes}
+                        </span>
+                    </button>
+                    <div class="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-3">
                         <div class="min-w-0">
-                            <h3 class="text-[13px] font-semibold text-[#111315] truncate" title="${safeActiveWin}">${safeActiveWin}</h3>
-                            <p class="font-mono text-[11px] text-[#7A818A] truncate mt-0.5" title="${safeFilename}">${safeFilename}</p>
+                            <h3 class="text-[13.5px] font-semibold text-[#11161C] group-hover:text-[#146C43] transition-colors truncate" title="${safeActiveWin}">${safeActiveWin}</h3>
+                            <p class="font-mono text-[11.5px] text-[#525D6B] truncate mt-0.5" title="${safeFilename}">${safeFilename}</p>
                         </div>
-                        <div class="pt-2.5 border-t border-[#F2F3F5] flex items-center justify-between gap-2 text-[11px] text-[#667085]">
+                        <div class="pt-2.5 border-t border-[#EDF1F5] flex items-center justify-between gap-2 text-[11.5px] text-[#46505C]">
                             <div class="flex items-center gap-1.5 min-w-0">
-                                <span class="w-1.5 h-1.5 rounded-full shrink-0 ${statusDot}" title="Status: ${escapeHtml(status)}"></span>
+                                <span class="w-2 h-2 rounded-full shrink-0 ${statusDot}" title="Status: ${escapeHtml(status)}" aria-hidden="true"></span>
+                                <span class="sr-only">Status ${escapeHtml(status)}:</span>
                                 <span class="truncate tabular-nums" title="${safeDate}">${safeDate}</span>
                             </div>
-                            <div class="flex items-center gap-1.5 shrink-0">
-                                <span class="font-mono text-[11px] text-[#344054] tabular-nums">${escapeHtml(size)}</span>
+                            <div class="flex items-center gap-1 shrink-0">
+                                <span class="font-mono text-[11px] font-medium text-[#46505C] tabular-nums">${escapeHtml(size)}</span>
                                 ${imgUrl ? `
                                     <button
                                         type="button"
-                                        class="copy-url-btn inline-flex items-center justify-center w-6 h-6 rounded-md hover:bg-[#F2F4F7] text-[#667085] hover:text-[#111315] transition-colors cursor-pointer"
+                                        class="copy-url-btn inline-flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 -my-2 -mr-2 sm:my-0 sm:mr-0 rounded-lg hover:bg-[#ECF7F1] text-[#46505C] hover:text-[#146C43] transition-colors"
                                         data-url="${safeImg}"
                                         title="Salin URL gambar"
-                                        aria-label="Salin URL gambar"
+                                        aria-label="Salin URL gambar ${safeFilename}"
                                     >
-                                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                             <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
                                             <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
                                         </svg>
@@ -946,12 +1149,24 @@
                     </div>
                 `;
 
-                card.querySelector('[data-preview-trigger]')?.addEventListener('click', () => openLightbox(card));
+                const previewImg = card.querySelector('img');
+                if (previewImg) {
+                    previewImg.addEventListener('error', () => {
+                        previewImg.src = fallbackPreviewDataUri;
+                    }, { once: true });
+                }
+
+                const previewBtn = card.querySelector('[data-preview-trigger]');
+                previewBtn?.addEventListener('click', () => openLightbox(card, previewBtn));
                 card.querySelector('.copy-url-btn')?.addEventListener('click', async (e) => {
                     e.stopPropagation();
                     if (imgUrl) {
-                        await navigator.clipboard.writeText(imgUrl);
-                        notify('URL gambar disalin');
+                        try {
+                            await navigator.clipboard.writeText(imgUrl);
+                            notify('URL gambar disalin');
+                        } catch {
+                            notify('Gagal menyalin URL');
+                        }
                     }
                 });
 
@@ -968,8 +1183,8 @@
                     if (devEl) {
                         devEl.textContent = ss.device_name;
                         devEl.title = ss.device_name;
-                        devEl.classList.add('text-emerald-600');
-                        setTimeout(() => devEl.classList.remove('text-emerald-600'), 1400);
+                        devEl.classList.add('text-[#146C43]');
+                        setTimeout(() => devEl.classList.remove('text-[#146C43]'), 1400);
                     }
                 }
                 if (ss.resolution) {
@@ -977,14 +1192,18 @@
                     if (resEl) {
                         resEl.textContent = ss.resolution;
                         resEl.title = ss.resolution;
-                        resEl.classList.add('text-emerald-600');
-                        setTimeout(() => resEl.classList.remove('text-emerald-600'), 1400);
+                        resEl.classList.add('text-[#146C43]');
+                        setTimeout(() => resEl.classList.remove('text-[#146C43]'), 1400);
                     }
                 }
                 if (ss.status) {
                     const stEl = document.getElementById('detail-ss-status');
                     if (stEl) {
                         stEl.textContent = ss.status;
+                    }
+                    const dotEl = document.getElementById('detail-ss-status-dot');
+                    if (dotEl) {
+                        dotEl.className = `w-2 h-2 rounded-full shrink-0 ${statusDot}`;
                     }
                 }
 

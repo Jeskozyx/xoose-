@@ -101,7 +101,8 @@ class TemplateManifestService
             'slug' => $slugRules,
             'features' => 'nullable|array',
             'configuration' => 'nullable|array',
-            'configuration.icon' => 'nullable|string',
+            'configuration.icon' => ['nullable', 'string', 'max:120', 'regex:/^[A-Za-z0-9._-]+\.ico$/i'],
+            'configuration.tray_icon' => ['nullable', 'string', 'max:120', 'regex:/^[A-Za-z0-9._-]+\.ico$/i'],
         ];
 
         // Dynamic rules from configuration_schema
@@ -159,14 +160,34 @@ class TemplateManifestService
     /**
      * Generate complete project build manifest compatible with Python Engine.
      */
-    public function generateProjectManifest(string $name, string $slug, array $features = [], array $configuration = [], string $icon = 'heart.ico'): array
-    {
+    public function generateProjectManifest(
+        string $name,
+        string $slug,
+        array $features = [],
+        array $configuration = [],
+        string $icon = 'heart.ico',
+        ?string $trayIcon = null
+    ): array {
         $template = $this->getTemplateManifest();
         $defaults = $this->getDefaultValues($template);
 
         // Merge features and configuration with defaults
         $finalFeatures = array_merge($defaults['features'], $features);
         $finalConfig = array_merge($defaults['configuration'], $configuration);
+
+        $normalizedIcon = basename(str_replace('\\', '/', trim($icon ?: 'heart.ico')));
+        if ($normalizedIcon === '' || $normalizedIcon === '.' || $normalizedIcon === '..') {
+            $normalizedIcon = 'heart.ico';
+        }
+
+        $rawTray = $trayIcon ?? ($configuration['tray_icon'] ?? $normalizedIcon);
+        $normalizedTrayIcon = basename(str_replace('\\', '/', trim((string) ($rawTray ?: $normalizedIcon))));
+        if ($normalizedTrayIcon === '' || $normalizedTrayIcon === '.' || $normalizedTrayIcon === '..') {
+            $normalizedTrayIcon = $normalizedIcon;
+        }
+
+        $finalConfig['icon'] = $normalizedIcon;
+        $finalConfig['tray_icon'] = $normalizedTrayIcon;
 
         return [
             'template' => [
@@ -184,7 +205,8 @@ class TemplateManifestService
                 'platform' => $template['build']['platform'] ?? 'windows',
                 'format' => $template['build']['format'] ?? 'onedir',
                 'entry_point' => $template['build']['entry_point'] ?? 'backend/screenshot_service.py',
-                'icon' => $icon ?: 'heart.ico',
+                'icon' => $normalizedIcon,
+                'tray_icon' => $normalizedTrayIcon,
             ],
             'features' => $finalFeatures,
             'configuration' => $finalConfig,

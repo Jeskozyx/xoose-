@@ -3,21 +3,107 @@
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 @source '../views/**/*.blade.php';
+@source '../js/**/*.js';
 
 @theme {
     --font-sans: 'Google Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
 }
 
-/* Custom shadows */
+:root {
+    --xoose-canvas: #F5F7F9;
+    --xoose-sidebar: #F1F4F7;
+    --xoose-surface: #FFFFFF;
+    --xoose-surface-subtle: #F6F8FA;
+    --xoose-surface-muted: #E8EDF2;
+    --xoose-ink: #11161C;
+    --xoose-ink-secondary: #46505C;
+    --xoose-ink-muted: #525D6B;
+    --xoose-accent: #146C43;
+    --xoose-accent-hover: #0E5636;
+    --xoose-accent-active: #0A4229;
+    --xoose-accent-soft: #ECF7F1;
+    --xoose-border-soft: #E2E7EE;
+    --xoose-border-divider: #EDF1F5;
+    --xoose-border-control: #7C8794;
+}
+
+/* Base layer: interaction affordances (R-39) and visible keyboard focus (R-32) */
+@layer base {
+    a[href],
+    button,
+    summary,
+    select,
+    label[for],
+    label:has(> input[type="checkbox"], > input[type="radio"]),
+    [role="button"],
+    [role="link"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="option"],
+    [role="switch"],
+    input[type="checkbox"],
+    input[type="radio"],
+    input[type="file"],
+    input[type="submit"],
+    input[type="button"],
+    input[type="reset"],
+    input[type="range"],
+    input[type="color"] {
+        cursor: pointer;
+    }
+
+    :disabled,
+    [aria-disabled="true"] {
+        cursor: not-allowed;
+    }
+
+    :where(
+        a[href],
+        button,
+        input,
+        select,
+        textarea,
+        summary,
+        [tabindex]:not([tabindex="-1"]),
+        [role="button"],
+        [role="tab"]
+    ):focus-visible {
+        outline: 2px solid var(--xoose-accent);
+        outline-offset: 2px;
+    }
+}
+
+/* Skip to main content link (WCAG 2.4.1 / R-32) */
+.skip-link {
+    position: fixed;
+    top: -100px;
+    left: 16px;
+    z-index: 100;
+    padding: 10px 16px;
+    border-radius: 10px;
+    background-color: var(--xoose-accent);
+    color: #FFFFFF;
+    font-size: 13.5px;
+    font-weight: 600;
+    text-decoration: none;
+    box-shadow: 0 8px 20px -4px rgba(20, 108, 67, 0.32);
+    transition: top 0.16s ease;
+}
+
+.skip-link:focus {
+    top: 14px;
+}
+
+/* Subtle elevation for active navigation pill */
 .shadow-active-pill {
-    box-shadow: 0 1px 3px 0 rgba(16, 24, 40, 0.06), 0 1px 2px -1px rgba(16, 24, 40, 0.04);
+    box-shadow: 0 2px 6px -1px rgba(17, 22, 28, 0.08), 0 1px 2px 0 rgba(17, 22, 28, 0.04);
 }
 
 /* Sidebar subtle scrollbar */
 .sidebar-scroll {
     scrollbar-width: thin;
-    scrollbar-color: rgba(142, 149, 159, 0.25) transparent;
+    scrollbar-color: rgba(70, 80, 92, 0.28) transparent;
 }
 
 .sidebar-scroll::-webkit-scrollbar {
@@ -29,7 +115,7 @@
 }
 
 .sidebar-scroll::-webkit-scrollbar-thumb {
-    background-color: rgba(142, 149, 159, 0.28);
+    background-color: rgba(70, 80, 92, 0.28);
     border-radius: 9999px;
 }
 
@@ -58,38 +144,82 @@
     transform: rotate(0deg);
 }
 
-/* Collapsible Sections (Folders & Workflows) */
-.collapsible-section {
-    display: grid;
-    grid-template-rows: 1fr;
-    transition: grid-template-rows 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.collapsible-section.is-collapsed {
-    grid-template-rows: 0fr;
-}
-
-.collapsible-inner {
-    overflow: hidden;
-}
-
-.section-collapse-btn[aria-expanded="false"] .chevron-icon {
-    transform: rotate(-90deg);
-}
-
-/* Desktop sidebar collapse / expand */
+/* Desktop sidebar collapse / expand (excludes collapsed nav from tab order) */
 @media (min-width: 1024px) {
     #app-sidebar {
-        transition: margin-left 0.28s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease;
+        transition: margin-left 0.26s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease, visibility 0.26s ease;
     }
+
     #app-sidebar.sidebar-collapsed {
         margin-left: -268px;
         opacity: 0;
+        visibility: hidden;
         pointer-events: none;
+    }
+
+    /* Hide top-bar sidebar reopen trigger on desktop while sidebar is expanded to prevent duplicate buttons */
+    [data-sidebar-reopen] {
+        display: none;
+    }
+
+    html[data-sidebar-collapsed="true"] [data-sidebar-reopen] {
+        display: inline-flex;
     }
 }
 
-/* Animasi Slide & Highlight untuk Screenshot Baru Realtime */
+/* Tactile card hover elevation on dashboard */
+.dashboard-card-interactive {
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+        border-color 0.18s ease,
+        box-shadow 0.2s ease,
+        background-color 0.18s ease;
+}
+
+.dashboard-card-interactive:hover {
+    transform: translateY(-2px);
+}
+
+.dashboard-card-interactive:active {
+    transform: translateY(0);
+}
+
+/* Realtime one-shot folder entrance and update feedback */
+@keyframes folderEntrance {
+    0% {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    100% {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.new-folder-enter {
+    animation: folderEntrance 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes folderUpdateFlash {
+    0% {
+        border-color: #146C43;
+        box-shadow: 0 0 0 3px rgba(20, 108, 67, 0.18);
+    }
+    100% {
+        border-color: #E2E7EE;
+        box-shadow: 0 0 0 0 rgba(20, 108, 67, 0);
+    }
+}
+
+.folder-pulse {
+    animation: folderUpdateFlash 1.1s ease-out;
+}
+
+.counter-pulse {
+    background-color: #146C43 !important;
+    color: #FFFFFF !important;
+}
+
+/* Realtime screenshot slide & highlight (used by folders gallery view) */
 @keyframes newCardSlide {
     0% {
         opacity: 0;
@@ -103,5 +233,54 @@
 
 .new-screenshot-highlight {
     animation: newCardSlide 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-    box-shadow: 0 0 0 2px #3BB77E, 0 14px 28px -10px rgba(16, 24, 40, 0.15) !important;
+    box-shadow: 0 0 0 2px #146C43, 0 14px 28px -10px rgba(17, 22, 28, 0.14) !important;
+}
+
+/* One-shot subtle emerald tint flash for Live Sync patched regions/rows */
+@keyframes liveSyncFlash {
+    0% {
+        box-shadow: 0 0 0 2px rgba(20, 108, 67, 0.16), inset 0 0 0 9999px rgba(20, 108, 67, 0.08);
+    }
+    100% {
+        box-shadow: 0 0 0 0 rgba(20, 108, 67, 0), inset 0 0 0 9999px rgba(20, 108, 67, 0);
+    }
+}
+
+.live-sync-flash {
+    animation: liveSyncFlash 0.9s ease-out;
+}
+
+@keyframes liveSyncSpin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.live-sync-spinning {
+    animation: liveSyncSpin 0.7s linear infinite;
+}
+
+/* Respect user reduced-motion preference (R-19 / R-39) */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+
+    .live-sync-flash,
+    .live-sync-spinning {
+        animation: none !important;
+    }
+
+    .dashboard-card-interactive:hover,
+    .dashboard-card-interactive:active {
+        transform: none;
+    }
 }

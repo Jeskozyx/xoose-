@@ -1,65 +1,254 @@
 import { createClient } from '@supabase/supabase-js';
+import { initLiveSync } from './live-sync';
 
-// Inisialisasi Supabase Client untuk Realtime
-const supabaseUrl = document.querySelector('meta[name="supabase-url"]')?.getAttribute('content') || 'https://wqjfunxfngowxwdmyzyj.supabase.co';
-const supabaseKey = document.querySelector('meta[name="supabase-key"]')?.getAttribute('content') || 'sb_publishable_u2lBe4CRF_2XEqbkniBjbw_p0gGEXgZ';
+// Inisialisasi Supabase Client murni dari meta config server (tanpa URL/key hardcoded)
+const supabaseUrl = (document.querySelector('meta[name="supabase-url"]')?.getAttribute('content') || '').trim();
+const supabaseKey = (document.querySelector('meta[name="supabase-key"]')?.getAttribute('content') || '').trim();
 
 if (supabaseUrl && supabaseKey) {
-    window.supabase = createClient(supabaseUrl, supabaseKey);
+    try {
+        window.supabase = createClient(supabaseUrl, supabaseKey);
+    } catch (err) {
+        console.warn('Inisialisasi Supabase client dilewati:', err);
+        window.supabase = null;
+    }
+} else {
+    window.supabase = null;
 }
 
+const safeStorageGet = (key) => {
+    try {
+        return localStorage.getItem(key);
+    } catch (_) {
+        return null;
+    }
+};
+
+const safeStorageSet = (key, value) => {
+    try {
+        localStorage.setItem(key, value);
+    } catch (_) {
+        // Abaikan jika penyimpanan dibatasi browser
+    }
+};
+
 document.addEventListener('DOMContentLoaded', () => {
-    // Sidebar toggle (Desktop collapse/expand & Mobile drawer)
     const sidebar = document.getElementById('app-sidebar');
     const overlay = document.getElementById('sidebar-overlay');
-    const toggleBtns = document.querySelectorAll('[data-sidebar-toggle]');
     const closeBtn = document.getElementById('sidebar-close-btn');
+    const fallbackBtn = document.getElementById('shell-sidebar-fallback-btn');
+    const mainEl = document.getElementById('main-content');
 
-    const isDesktop = () => window.innerWidth >= 1024;
-
-    // Load persisted desktop state
-    const savedDesktopState = localStorage.getItem('xoose_sidebar_collapsed');
-    if (savedDesktopState === 'true' && isDesktop() && sidebar) {
-        sidebar.classList.add('sidebar-collapsed');
+    // Aktifkan tombol fallback shell hanya untuk halaman tanpa tombol toggle sendiri di dalam <main>
+    if (fallbackBtn && mainEl) {
+        const hasPageToggle = Array.from(mainEl.querySelectorAll('[data-sidebar-toggle]'))
+            .some((el) => el !== fallbackBtn);
+        if (hasPageToggle) {
+            fallbackBtn.remove();
+        } else {
+            fallbackBtn.classList.remove('hidden');
+            fallbackBtn.classList.add('inline-flex');
+            fallbackBtn.setAttribute('data-sidebar-reopen', '');
+        }
     }
 
-    const toggleSidebar = () => {
+    const getToggleButtons = () => Array.from(document.querySelectorAll('[data-sidebar-toggle]'));
+    const isDesktop = () => window.innerWidth >= 1024;
+    let lastMobileTrigger = null;
+
+    const getSidebarFocusables = () => {
+        if (!sidebar) return [];
+        return Array.from(
+            sidebar.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+        ).filter((el) => {
+            const style = window.getComputedStyle(el);
+            return style.display !== 'none' && style.visibility !== 'hidden' && el.offsetParent !== null;
+        });
+    };
+
+    const syncAriaExpanded = (expanded) => {
+        getToggleButtons().forEach((btn) => {
+            btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        });
+    };
+
+    const isMobileSidebarOpen = () => {
+        if (!sidebar || isDesktop()) return false;
+        return !sidebar.classList.contains('-translate-x-full');
+    };
+
+    const applyDesktopState = (collapsed) => {
+        if (!sidebar) return;
+        sidebar.classList.toggle('sidebar-collapsed', collapsed);
+        sidebar.classList.remove('-translate-x-full');
+        if (overlay) overlay.classList.add('hidden');
+
+        if (collapsed) {
+            sidebar.setAttribute('inert', '');
+            sidebar.setAttribute('aria-hidden', 'true');
+            document.documentElement.dataset.sidebarCollapsed = 'true';
+        } else {
+            sidebar.removeAttribute('inert');
+            sidebar.removeAttribute('aria-hidden');
+            document.documentElement.dataset.sidebarCollapsed = 'false';
+        }
+
+        syncAriaExpanded(!collapsed);
+    };
+
+    const openMobileSidebar = (triggerEl = null) => {
+        if (!sidebar || isDesktop()) return;
+        lastMobileTrigger = triggerEl || document.activeElement;
+        sidebar.classList.remove('sidebar-collapsed');
+        sidebar.classList.remove('-translate-x-full');
+        sidebar.removeAttribute('inert');
+        sidebar.removeAttribute('aria-hidden');
+        if (overlay) overlay.classList.remove('hidden');
+        syncAriaExpanded(true);
+
+        requestAnimationFrame(() => {
+            if (closeBtn && closeBtn.offsetParent !== null) {
+                closeBtn.focus();
+            } else {
+                const focusables = getSidebarFocusables();
+                if (focusables[0]) focusables[0].focus();
+            }
+        });
+    };
+
+    const closeMobileSidebar = (restoreFocus = true) => {
+        if (!sidebar || isDesktop()) return;
+        const wasOpen = isMobileSidebarOpen();
+        sidebar.classList.add('-translate-x-full');
+        sidebar.setAttribute('inert', '');
+        sidebar.setAttribute('aria-hidden', 'true');
+        if (overlay) overlay.classList.add('hidden');
+        syncAriaExpanded(false);
+
+        if (restoreFocus && wasOpen && lastMobileTrigger && typeof lastMobileTrigger.focus === 'function') {
+            lastMobileTrigger.focus();
+            lastMobileTrigger = null;
+        }
+    };
+
+    const syncViewportState = () => {
         if (!sidebar) return;
         if (isDesktop()) {
-            const isCollapsed = sidebar.classList.toggle('sidebar-collapsed');
-            localStorage.setItem('xoose_sidebar_collapsed', isCollapsed ? 'true' : 'false');
+            const savedCollapsed = safeStorageGet('xoose_sidebar_collapsed') === 'true';
+            applyDesktopState(savedCollapsed);
         } else {
-            const isOpen = !sidebar.classList.contains('-translate-x-full');
-            if (isOpen) {
-                sidebar.classList.add('-translate-x-full');
-                if (overlay) overlay.classList.add('hidden');
-            } else {
-                sidebar.classList.remove('-translate-x-full');
-                if (overlay) overlay.classList.remove('hidden');
-            }
-        }
-    };
-
-    const closeMobileSidebar = () => {
-        if (!isDesktop() && sidebar) {
+            document.documentElement.dataset.sidebarCollapsed = 'false';
+            sidebar.classList.remove('sidebar-collapsed');
             sidebar.classList.add('-translate-x-full');
+            sidebar.setAttribute('inert', '');
+            sidebar.setAttribute('aria-hidden', 'true');
             if (overlay) overlay.classList.add('hidden');
+            syncAriaExpanded(false);
         }
     };
 
-    toggleBtns.forEach((btn) => btn.addEventListener('click', toggleSidebar));
-    if (closeBtn) closeBtn.addEventListener('click', closeMobileSidebar);
-    if (overlay) overlay.addEventListener('click', closeMobileSidebar);
+    const toggleSidebar = (triggerEl = null) => {
+        if (!sidebar) return;
+        if (isDesktop()) {
+            const nextCollapsed = !sidebar.classList.contains('sidebar-collapsed');
+            safeStorageSet('xoose_sidebar_collapsed', nextCollapsed ? 'true' : 'false');
+            applyDesktopState(nextCollapsed);
 
-    // Shortcut Keyboard: Ctrl+B / Cmd+B untuk toggle sidebar
+            if (nextCollapsed) {
+                const focusReopen = () => {
+                    const reopenBtn = Array.from(document.querySelectorAll('[data-sidebar-toggle]'))
+                        .find((el) => !sidebar.contains(el) && el.offsetParent !== null);
+                    if (reopenBtn) {
+                        reopenBtn.focus();
+                    }
+                };
+                focusReopen();
+                requestAnimationFrame(() => {
+                    if (!document.activeElement || document.activeElement === document.body) {
+                        focusReopen();
+                    }
+                });
+            } else {
+                const focusInside = () => {
+                    const insideToggle = sidebar.querySelector('[data-sidebar-toggle]');
+                    if (insideToggle && insideToggle.offsetParent !== null) {
+                        insideToggle.focus();
+                    }
+                };
+                focusInside();
+                requestAnimationFrame(() => {
+                    if (!document.activeElement || document.activeElement === document.body) {
+                        focusInside();
+                    }
+                });
+            }
+        } else if (isMobileSidebarOpen()) {
+            closeMobileSidebar(true);
+        } else {
+            openMobileSidebar(triggerEl);
+        }
+    };
+
+    // Inisialisasi kondisi awal sidebar sesuai ukuran layar
+    syncViewportState();
+
+    getToggleButtons().forEach((btn) => {
+        btn.addEventListener('click', () => toggleSidebar(btn));
+    });
+
+    if (closeBtn) {
+        closeBtn.addEventListener('click', () => closeMobileSidebar(true));
+    }
+
+    if (overlay) {
+        overlay.addEventListener('click', () => closeMobileSidebar(true));
+    }
+
+    // Sinkronkan ulang saat ukuran layar berpindah melewati breakpoint desktop
+    let wasDesktopViewport = isDesktop();
+    window.addEventListener('resize', () => {
+        const nowDesktop = isDesktop();
+        if (nowDesktop !== wasDesktopViewport) {
+            wasDesktopViewport = nowDesktop;
+            syncViewportState();
+        }
+    });
+
+    // Keyboard: Escape tutup drawer mobile, Tab focus trap di drawer mobile, Ctrl+B toggle sidebar
     document.addEventListener('keydown', (e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        if (e.key === 'Escape' && isMobileSidebarOpen()) {
+            e.preventDefault();
+            closeMobileSidebar(true);
+            return;
+        }
+
+        if (e.key === 'Tab' && isMobileSidebarOpen()) {
+            const focusables = getSidebarFocusables();
+            if (focusables.length > 0) {
+                const first = focusables[0];
+                const last = focusables[focusables.length - 1];
+                if (e.shiftKey && document.activeElement === first) {
+                    e.preventDefault();
+                    last.focus();
+                } else if (!e.shiftKey && document.activeElement === last) {
+                    e.preventDefault();
+                    first.focus();
+                }
+            }
+            return;
+        }
+
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
+            const activeTag = (document.activeElement?.tagName || '').toLowerCase();
+            if (document.activeElement?.isContentEditable || activeTag === 'textarea') {
+                return;
+            }
             e.preventDefault();
             toggleSidebar();
         }
     });
 
-    // Sidebar collapsible groups (e.g. Remote Manager) with persisted state
+    // Grup collapsible pada sidebar (mis. Remote Manager) dengan state tersimpan
     const groups = document.querySelectorAll('.sidebar-group');
     groups.forEach((group) => {
         const toggle = group.querySelector('.sidebar-toggle');
@@ -69,7 +258,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const hasActiveChild = group.dataset.activeGroup === 'true';
         const storageKey = groupKey ? `xoose_sidebar_group_${groupKey}` : null;
-        const savedState = storageKey ? localStorage.getItem(storageKey) : null;
+        const savedState = storageKey ? safeStorageGet(storageKey) : null;
 
         if (!hasActiveChild && savedState === 'collapsed') {
             group.classList.remove('is-expanded');
@@ -82,26 +271,11 @@ document.addEventListener('DOMContentLoaded', () => {
             panel.classList.toggle('is-open', isExpanded);
             toggle.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
             if (storageKey) {
-                localStorage.setItem(storageKey, isExpanded ? 'expanded' : 'collapsed');
+                safeStorageSet(storageKey, isExpanded ? 'expanded' : 'collapsed');
             }
         });
     });
 
-    // Dashboard Section Collapse / Expand (Folders & Workflows)
-    const sectionBtns = document.querySelectorAll('.section-collapse-btn');
-    sectionBtns.forEach((btn) => {
-        const targetSelector = btn.dataset.target;
-        const targetEl = targetSelector ? document.querySelector(targetSelector) : null;
-        if (!targetEl) return;
-
-        const label = btn.querySelector('.collapse-label');
-
-        btn.addEventListener('click', () => {
-            const isCollapsed = targetEl.classList.toggle('is-collapsed');
-            btn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
-            if (label) {
-                label.textContent = isCollapsed ? 'Expand' : 'Collapse';
-            }
-        });
-    });
+    // Inisialisasi Xoose Live Sync (polling revisi ringan & pembaruan selektif)
+    initLiveSync();
 });

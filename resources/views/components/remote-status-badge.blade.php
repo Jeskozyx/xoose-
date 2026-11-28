@@ -2,27 +2,26 @@
 
 @php
     $normalized = strtolower(trim((string) $status));
+
     $styles = match ($normalized) {
-        'online', 'running', 'succeeded', 'active', 'built' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
-        'paused', 'pending', 'delivered', 'acknowledged', 'building' => 'bg-amber-50 text-amber-700 border-amber-200',
-        'offline', 'stopped', 'cancelled', 'idle', 'inactive', 'used' => 'bg-gray-100 text-gray-600 border-gray-200',
-        'failed', 'revoked', 'expired', 'error', 'critical' => 'bg-rose-50 text-rose-700 border-rose-200',
-        'warning' => 'bg-orange-50 text-orange-700 border-orange-200',
-        'info' => 'bg-sky-50 text-sky-700 border-sky-200',
-        default => 'bg-slate-100 text-slate-600 border-slate-200',
+        'online', 'running', 'succeeded', 'active', 'built', 'success', 'yes' => 'bg-[#ECF7F1] text-[#0D5636] border-[#A7D9BF]',
+        'paused', 'pending', 'delivered', 'acknowledged', 'building', 'warning', 'beta' => 'bg-[#FEF7E6] text-[#8A4B08] border-[#E7C87E]',
+        'failed', 'revoked', 'expired', 'error', 'critical', 'danger' => 'bg-[#FFF1F4] text-[#B5143E] border-[#F2B6C6]',
+        'info' => 'bg-[#EEF4FA] text-[#1E4E79] border-[#C8DAEC]',
+        'offline', 'stopped', 'cancelled', 'idle', 'inactive', 'used', 'draft' => 'bg-[#F2F5F8] text-[#46505C] border-[#D8E0E9]',
+        default => 'bg-[#F2F5F8] text-[#46505C] border-[#D8E0E9]',
     };
 
     $dotColor = match ($normalized) {
-        'online', 'running', 'succeeded', 'active', 'built' => 'bg-emerald-500',
-        'paused', 'pending', 'delivered', 'acknowledged', 'building' => 'bg-amber-500',
-        'failed', 'revoked', 'expired', 'error', 'critical' => 'bg-rose-500',
-        'warning' => 'bg-orange-500',
-        'info' => 'bg-sky-500',
-        default => 'bg-gray-400',
+        'online', 'running', 'succeeded', 'active', 'built', 'success', 'yes' => 'bg-[#127448]',
+        'paused', 'pending', 'delivered', 'acknowledged', 'building', 'warning', 'beta' => 'bg-[#A65F0A]',
+        'failed', 'revoked', 'expired', 'error', 'critical', 'danger' => 'bg-[#B5143E]',
+        'info' => 'bg-[#1E4E79]',
+        default => 'bg-[#525D6B]',
     };
 @endphp
 
 <span {{ $attributes->merge(['class' => "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border {$styles}"]) }}>
-    <span class="w-1.5 h-1.5 rounded-full {{ $dotColor }}"></span>
+    <span class="w-1.5 h-1.5 rounded-full shrink-0 {{ $dotColor }}" aria-hidden="true"></span>
     <span>{{ $status }}</span>
 </span>
