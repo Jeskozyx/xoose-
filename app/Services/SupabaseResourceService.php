@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Storage\GoogleDriveStorageService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -10,8 +11,9 @@ class SupabaseResourceService
     protected string $restUrl;
     protected string $storageUrl;
     protected string $key;
+    protected GoogleDriveStorageService $driveStorage;
 
-    public function __construct()
+    public function __construct(?GoogleDriveStorageService $driveStorage = null)
     {
         $rawUrl = config('services.supabase.url', 'https://wqjfunxfngowxwdmyzyj.supabase.co/rest/v1');
         $this->restUrl = rtrim($rawUrl, '/');
@@ -20,6 +22,7 @@ class SupabaseResourceService
         // Prefer service_role key if provided (bypasses RLS), fallback to anon key
         $serviceKey = config('services.supabase.service_key') ?: env('SUPABASE_SERVICE_ROLE_KEY');
         $this->key = $serviceKey ?: config('services.supabase.key', 'sb_publishable_u2lBe4CRF_2XEqbkniBjbw_p0gGEXgZ');
+        $this->driveStorage = $driveStorage ?: app(GoogleDriveStorageService::class);
     }
 
     /**
@@ -86,9 +89,10 @@ class SupabaseResourceService
     {
         $deletedDb = 0;
         $deletedStorage = 0;
+        $deletedDrive = 0;
 
         try {
-            // 1. Delete database rows from hasil_ss
+            // 1. Resolve target query
             $query = [];
             if (!empty($userName) && $userName !== 'all') {
                 $query['user_name'] = 'eq.' . $userName;
@@ -96,6 +100,43 @@ class SupabaseResourceService
                 $query['id'] = 'gt.0';
             }
 
+            // 1a. Delete matching Google Drive files BEFORE deleting hasil_ss rows
+            if ($this->driveStorage->isConfigured()) {
+                try {
+                    $listRes = Http::withHeaders([
+                        'apikey'        => $this->key,
+                        'Authorization' => 'Bearer ' . $this->key,
+                    ])->timeout(12)->get($this->restUrl . '/hasil_ss', array_merge($query, [
+                        'select' => 'id,storage_path,image_url',
+                    ]));
+
+                    if ($listRes->successful() && is_array($listRes->json())) {
+                        $driveIds = [];
+                        foreach ($listRes->json() as $row) {
+                            if (!is_array($row)) {
+                                continue;
+                            }
+                            $fileId = GoogleDriveStorageService::extractFileIdFromRecord($row);
+                            if ($fileId !== null) {
+                                $driveIds[$fileId] = true;
+                            }
+                        }
+                        foreach (array_keys($driveIds) as $fileId) {
+                            try {
+                                if ($this->driveStorage->deleteFile((string) $fileId)) {
+                                    $deletedDrive++;
+                                }
+                            } catch (\Throwable $e) {
+                                Log::warning('Google Drive file delete skipped: ' . $e->getMessage(), ['file_id' => $fileId]);
+                            }
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('SupabaseResourceService Drive pre-scan failed: ' . $e->getMessage());
+                }
+            }
+
+            // 2. Delete database rows from hasil_ss
             $deleteUrl = $this->restUrl . '/hasil_ss?' . http_build_query($query);
 
             $deleteRes = Http::withHeaders([
@@ -113,7 +154,7 @@ class SupabaseResourceService
                 }
             }
 
-            // 2. Delete files from Supabase Storage
+            // 3. Delete legacy files from Supabase Storage
             $deletedStorage = $this->deleteStorageFiles($bucket, $userName);
         } catch (\Throwable $e) {
             Log::error('SupabaseResourceService@deleteScreenshots error: ' . $e->getMessage());
@@ -122,7 +163,74 @@ class SupabaseResourceService
         return [
             'db_records'    => $deletedDb,
             'storage_files' => $deletedStorage,
+            'gdrive_files'  => $deletedDrive,
         ];
+    }
+
+    /**
+     * Delete a single screenshot row from Supabase hasil_ss along with its Google Drive or Supabase Storage binary.
+     *
+     * @return array{deleted: bool, gdrive_deleted: bool, storage_deleted: bool}
+     */
+    public function deleteSingleScreenshot(int $id, string $bucket = 'screenshots'): array
+    {
+        $gdriveDeleted = false;
+        $storageDeleted = false;
+
+        try {
+            $fetchRes = Http::withHeaders([
+                'apikey'        => $this->key,
+                'Authorization' => 'Bearer ' . $this->key,
+            ])->timeout(10)->get($this->restUrl . '/hasil_ss', [
+                'select' => 'id,storage_path,image_url',
+                'id'     => 'eq.' . $id,
+                'limit'  => 1,
+            ]);
+
+            $rows = $fetchRes->successful() ? $fetchRes->json() : null;
+            $row = is_array($rows) && isset($rows[0]) && is_array($rows[0]) ? $rows[0] : null;
+
+            if ($row) {
+                $driveId = GoogleDriveStorageService::extractFileIdFromRecord($row);
+                if ($driveId !== null && $this->driveStorage->isConfigured()) {
+                    $gdriveDeleted = $this->driveStorage->deleteFile($driveId);
+                } elseif (!empty($row['storage_path']) && is_string($row['storage_path'])) {
+                    $prefix = $bucket . '/';
+                    $objectPath = str_starts_with($row['storage_path'], $prefix)
+                        ? substr($row['storage_path'], strlen($prefix))
+                        : $row['storage_path'];
+                    if ($objectPath !== '' && !str_starts_with($objectPath, 'gdrive://')) {
+                        $delObj = Http::withHeaders([
+                            'apikey'        => $this->key,
+                            'Authorization' => 'Bearer ' . $this->key,
+                            'Content-Type'  => 'application/json',
+                        ])->timeout(10)->delete("{$this->storageUrl}/object/{$bucket}", [
+                            'prefixes' => [$objectPath],
+                        ]);
+                        $storageDeleted = $delObj->successful();
+                    }
+                }
+            }
+
+            $delRow = Http::withHeaders([
+                'apikey'        => $this->key,
+                'Authorization' => 'Bearer ' . $this->key,
+            ])->timeout(10)->delete($this->restUrl . '/hasil_ss?' . http_build_query(['id' => 'eq.' . $id]));
+
+            return [
+                'deleted' => $delRow->successful(),
+                'gdrive_deleted' => $gdriveDeleted,
+                'storage_deleted' => $storageDeleted,
+            ];
+        } catch (\Throwable $e) {
+            Log::error('SupabaseResourceService@deleteSingleScreenshot error: ' . $e->getMessage(), ['id' => $id]);
+
+            return [
+                'deleted' => false,
+                'gdrive_deleted' => false,
+                'storage_deleted' => false,
+            ];
+        }
     }
 
     /**

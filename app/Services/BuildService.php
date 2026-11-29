@@ -5,8 +5,11 @@ namespace App\Services;
 use App\Models\AppBuild;
 use App\Models\AppProject;
 use App\Models\DeviceEnrollment;
+use App\Models\ManagedApp;
+use App\Services\Remote\ConfigVersionService;
 use App\Services\Remote\DeviceEnrollmentService;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Process\Process;
 
 class BuildService
@@ -107,8 +110,30 @@ class BuildService
         $manifestData['build']['format'] = $build->format;
         $manifestData['build']['clean_build'] = (bool) $build->clean_build;
 
-        // Integrasi Milestone 6: Jika proyek terhubung ke ManagedApp, suntikkan identitas Agent
-        // (hanya enrollment_code terbatas, TIDAK PERNAH menyematkan service_role atau shared device_token)
+        // Integrasi Milestone 6 + Google Drive Agent Upload:
+        // Pastikan setiap AppProject memiliki ManagedApp agar EXE LoveYou otomatis terdaftar ke Xoose API
+        // (hanya enrollment_code terbatas, TIDAK PERNAH menyematkan service_role atau Google Drive OAuth secret)
+        if (! $managedApp && Schema::hasTable('managed_apps')) {
+            $managedApp = ManagedApp::where('slug', $project->slug)->first();
+            if ($managedApp) {
+                if ($managedApp->app_project_id === null) {
+                    $managedApp->update(['app_project_id' => $project->id]);
+                }
+            } else {
+                $managedApp = ManagedApp::create([
+                    'app_project_id' => $project->id,
+                    'owner_id' => null,
+                    'name' => $project->name,
+                    'slug' => $project->slug,
+                    'description' => 'Auto-provisioned Xoose Agent untuk proyek App Builder.',
+                    'current_version' => '1.0.0',
+                    'build_status' => 'building',
+                    'default_config' => app(ConfigVersionService::class)->extractAllBuilderBaselines($project),
+                    'is_active' => true,
+                ]);
+            }
+        }
+
         if ($managedApp) {
             $enrollment = $managedApp->enrollments()
                 ->where('status', DeviceEnrollment::STATUS_PENDING)

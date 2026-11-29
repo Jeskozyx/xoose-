@@ -15,6 +15,7 @@ use App\Http\Controllers\Remote\ServiceConfigController;
 use App\Http\Controllers\Remote\ServiceControlController;
 use App\Http\Controllers\Remote\ServiceLogController;
 use App\Http\Controllers\SupabaseResourceController;
+use App\Services\Storage\GoogleDriveStorageService;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
@@ -55,9 +56,12 @@ Route::prefix('builder')->name('builder.')->group(function () {
         ->where('filename', '[A-Za-z0-9._-]+\.ico')
         ->name('icons.destroy');
 
-    // Supabase Resource Manager (Cleanup & Sync)
+    // Supabase & Google Drive Resource Manager (Cleanup & Sync)
     Route::get('/resources/stats', [SupabaseResourceController::class, 'stats'])->name('resources.stats');
     Route::post('/resources/cleanup', [SupabaseResourceController::class, 'cleanup'])->name('resources.cleanup');
+    Route::delete('/resources/screenshots/{id}', [SupabaseResourceController::class, 'destroyScreenshot'])
+        ->whereNumber('id')
+        ->name('resources.screenshots.destroy');
 });
 
 /*
@@ -128,4 +132,19 @@ Route::prefix('remote')
         Route::get('/releases', [AppReleaseController::class, 'index'])->name('releases.index');
         Route::post('/releases', [AppReleaseController::class, 'store'])->name('releases.store');
         Route::post('/releases/{release}/activate', [AppReleaseController::class, 'activate'])->name('releases.activate');
+
+        // 9. Google Drive Screenshot Media Proxy (Authenticated Admin Session)
+        Route::get('/media/gdrive/{fileId}', function (string $fileId, GoogleDriveStorageService $drive) {
+            abort_unless((bool) preg_match('/^[A-Za-z0-9_-]{10,128}$/', $fileId), 400);
+
+            try {
+                $file = $drive->downloadFile($fileId);
+            } catch (\Throwable) {
+                abort(404, 'File Google Drive tidak ditemukan atau tidak dapat diakses.');
+            }
+
+            return response($file['content'], 200)
+                ->header('Content-Type', $file['mime_type'])
+                ->header('Cache-Control', 'private, max-age=86400');
+        })->name('media.gdrive');
     });

@@ -124,6 +124,12 @@ class ConfigVersionService
         if (! empty($cfg['bucket_name']) && is_string($cfg['bucket_name'])) {
             $sync['bucket_name'] = trim($cfg['bucket_name']);
         }
+        if (! empty($cfg['upload_mode']) && is_string($cfg['upload_mode'])) {
+            $mode = strtolower(trim($cfg['upload_mode']));
+            if (in_array($mode, ['auto', 'xoose_api', 'supabase'], true)) {
+                $sync['upload_mode'] = $mode;
+            }
+        }
         if (! empty($sync)) {
             $baselines['sync_service'] = $sync;
         }

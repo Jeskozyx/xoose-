@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\Agent\EnrollmentApiController;
 use App\Http\Controllers\Api\Agent\HeartbeatApiController;
 use App\Http\Controllers\Api\Agent\LogApiController;
 use App\Http\Controllers\Api\Agent\ReleaseApiController;
+use App\Http\Controllers\Api\Agent\ScreenshotApiController;
 use App\Http\Controllers\Api\Agent\StatusApiController;
 use Illuminate\Support\Facades\Route;
 
@@ -32,6 +33,7 @@ Route::prefix('v1/agent')->name('api.agent.')->group(function () {
         Route::get('/configs', [ConfigApiController::class, 'index'])->name('configs.index');
         Route::post('/status', [StatusApiController::class, 'store'])->name('status.store');
         Route::post('/logs', [LogApiController::class, 'store'])->name('logs.store');
+        Route::post('/screenshots', [ScreenshotApiController::class, 'store'])->name('screenshots.store');
         Route::get('/releases/latest', [ReleaseApiController::class, 'latest'])->name('releases.latest');
         Route::get('/releases/{release}/download', [ReleaseApiController::class, 'download'])->name('releases.download');
         Route::post('/unregister', [EnrollmentApiController::class, 'revokeSelf'])->name('unregister');

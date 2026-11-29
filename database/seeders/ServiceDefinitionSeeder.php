@@ -65,6 +65,7 @@ class ServiceDefinitionSeeder extends Seeder
                         'max_queue_size' => ['type' => 'integer', 'minimum' => 10, 'maximum' => 2000, 'default' => 200],
                         'max_upload_retries' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 20, 'default' => 6],
                         'retry_backoff_seconds' => ['type' => 'number', 'minimum' => 0.5, 'maximum' => 60.0, 'default' => 4.0],
+                        'upload_mode' => ['type' => 'string', 'enum' => ['auto', 'xoose_api', 'supabase'], 'default' => 'auto'],
                     ],
                 ],
                 'is_system' => true,

@@ -41,7 +41,8 @@ class SupabaseResourceController extends Controller
         switch ($action) {
             case 'screenshots':
                 $res = $this->resourceService->deleteScreenshots();
-                $message = "Pembersihan selesai: {$res['db_records']} baris database dan {$res['storage_files']} file storage screenshot berhasil dibersihkan.";
+                $drivePart = !empty($res['gdrive_files']) ? " dan {$res['gdrive_files']} file Google Drive" : '';
+                $message = "Pembersihan selesai: {$res['db_records']} baris database, {$res['storage_files']} file storage Supabase{$drivePart} berhasil dibersihkan.";
                 break;
 
             case 'users':
@@ -55,13 +56,14 @@ class SupabaseResourceController extends Controller
                 }
                 $ssRes = $this->resourceService->deleteScreenshots($userName);
                 $uDeleted = $this->resourceService->deleteUsers($userName);
-                $message = "Pembersihan selesai: Data user '{$userName}' berhasil dibersihkan ({$ssRes['db_records']} screenshot, {$ssRes['storage_files']} storage file, {$uDeleted} user profile).";
+                $drivePart = !empty($ssRes['gdrive_files']) ? ", {$ssRes['gdrive_files']} file Google Drive" : '';
+                $message = "Pembersihan selesai: Data user '{$userName}' berhasil dibersihkan ({$ssRes['db_records']} screenshot, {$ssRes['storage_files']} storage file{$drivePart}, {$uDeleted} user profile).";
                 break;
 
             case 'all':
             default:
                 $result = $this->resourceService->cleanAll();
-                $message = "Reset Supabase Selesai! Berhasil membersihkan {$result['screenshots']} screenshot, {$result['storage_files']} file storage, dan {$result['users']} pengguna.";
+                $message = "Reset Cloud Selesai! Berhasil membersihkan {$result['screenshots']} screenshot, {$result['storage_files']} file storage, dan {$result['users']} pengguna.";
                 break;
         }
 
@@ -73,5 +75,26 @@ class SupabaseResourceController extends Controller
         }
 
         return back()->with('success', $message);
+    }
+
+    /**
+     * Delete one specific screenshot record along with its Google Drive or Supabase binary.
+     */
+    public function destroyScreenshot(Request $request, int $id)
+    {
+        $result = $this->resourceService->deleteSingleScreenshot($id);
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'success' => $result['deleted'],
+                'gdrive_deleted' => $result['gdrive_deleted'],
+                'storage_deleted' => $result['storage_deleted'],
+                'message' => $result['deleted']
+                    ? 'Screenshot berhasil dihapus.'
+                    : 'Gagal menghapus screenshot dari cloud.',
+            ], $result['deleted'] ? 200 : 502);
+        }
+
+        return back()->with($result['deleted'] ? 'success' : 'error', $result['deleted'] ? 'Screenshot berhasil dihapus.' : 'Gagal menghapus screenshot.');
     }
 }

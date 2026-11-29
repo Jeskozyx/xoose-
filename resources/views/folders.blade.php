@@ -398,6 +398,26 @@
             {{-- =================================================================
                  GRID GALLERY SCREENSHOTS
                  ================================================================= --}}
+            @php
+                $hasDriveMedia = collect($screenshots)->contains(function ($row) {
+                    $sp = (string) ($row['storage_path'] ?? '');
+                    $url = (string) ($row['image_url'] ?? '');
+                    return str_starts_with($sp, 'gdrive://') || str_contains($url, '/remote/media/gdrive/');
+                });
+            @endphp
+            @if ($hasDriveMedia && !auth()->check())
+                <div class="mb-4 p-4 rounded-2xl border border-[#E7C87E] bg-[#FEF7E6] flex flex-wrap items-center justify-between gap-3">
+                    <div class="text-[13px] text-[#703C05] leading-relaxed">
+                        Sebagian screenshot tersimpan di <strong>Google Drive</strong> melalui proxy terautentikasi. Login sebagai admin agar thumbnail dapat dimuat.
+                    </div>
+                    <a
+                        href="{{ route('login') }}"
+                        class="inline-flex items-center justify-center min-h-[44px] sm:min-h-[38px] px-4 rounded-xl bg-[#146C43] hover:bg-[#0E5636] text-white text-[12.5px] font-semibold transition-colors shrink-0"
+                    >
+                        Login Admin
+                    </a>
+                </div>
+            @endif
             <section aria-labelledby="screenshots-gallery-heading">
                 <h2 id="screenshots-gallery-heading" class="sr-only">Daftar Tangkapan Layar</h2>
 
@@ -506,7 +526,7 @@
                                         @if (!empty($imgUrl))
                                             <button
                                                 type="button"
-                                                class="copy-url-btn inline-flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 -my-2 -mr-2 sm:my-0 sm:mr-0 rounded-lg hover:bg-[#ECF7F1] text-[#46505C] hover:text-[#146C43] transition-colors"
+                                                class="copy-url-btn inline-flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 -my-2 sm:my-0 rounded-lg hover:bg-[#ECF7F1] text-[#46505C] hover:text-[#146C43] transition-colors"
                                                 data-url="{{ $imgUrl }}"
                                                 title="Salin URL gambar"
                                                 aria-label="Salin URL gambar {{ $filename }}"
@@ -514,6 +534,23 @@
                                                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
                                                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                                                </svg>
+                                            </button>
+                                        @endif
+                                        @if (!empty($ss['id']) && is_numeric($ss['id']))
+                                            <button
+                                                type="button"
+                                                class="delete-ss-btn inline-flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 -my-2 -mr-2 sm:my-0 sm:mr-0 rounded-lg hover:bg-[#FFF1F4] text-[#525D6B] hover:text-[#B5143E] transition-colors"
+                                                data-id="{{ $ss['id'] }}"
+                                                data-delete-url="{{ route('builder.resources.screenshots.destroy', ['id' => (int) $ss['id']]) }}"
+                                                title="Hapus screenshot ini"
+                                                aria-label="Hapus screenshot {{ $filename }}"
+                                            >
+                                                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <polyline points="3 6 5 6 21 6"/>
+                                                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                                                    <path d="M10 11v6"/>
+                                                    <path d="M14 11v6"/>
                                                 </svg>
                                             </button>
                                         @endif
@@ -980,6 +1017,48 @@
                 });
             });
 
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+            const deleteEndpointTemplate = @json(route('builder.resources.screenshots.destroy', ['id' => 999999999]));
+
+            const handleDeleteScreenshot = async (btn) => {
+                const ssId = btn.dataset.id || '';
+                const url = btn.dataset.deleteUrl || '';
+                const card = btn.closest('.screenshot-card');
+                const filename = card?.dataset.filenameRaw || `screenshot #${ssId}`;
+                if (!url || !card) return;
+                if (!window.confirm(`Hapus permanen screenshot "${filename}" dari cloud?`)) return;
+
+                btn.disabled = true;
+                try {
+                    const res = await fetch(url, {
+                        method: 'DELETE',
+                        headers: {
+                            'X-CSRF-TOKEN': csrfToken,
+                            'Accept': 'application/json',
+                        },
+                        credentials: 'same-origin',
+                    });
+                    const payload = await res.json().catch(() => ({}));
+                    if (!res.ok || !payload.success) {
+                        btn.disabled = false;
+                        notify(payload.message || 'Gagal menghapus screenshot');
+                        return;
+                    }
+                    if (currentLightboxCard === card) {
+                        closeLightbox();
+                    }
+                    card.remove();
+                    cards = cards.filter((c) => c !== card);
+                    if (countBadge) {
+                        countBadge.textContent = `${cards.length} ss`;
+                    }
+                    notify('Screenshot dihapus dari cloud');
+                } catch {
+                    btn.disabled = false;
+                    notify('Gagal menghapus screenshot');
+                }
+            };
+
             document.querySelectorAll('.copy-url-btn').forEach((btn) => {
                 btn.addEventListener('click', async (e) => {
                     e.stopPropagation();
@@ -991,6 +1070,13 @@
                     } catch {
                         notify('Gagal menyalin URL');
                     }
+                });
+            });
+
+            document.querySelectorAll('.delete-ss-btn').forEach((btn) => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    handleDeleteScreenshot(btn);
                 });
             });
 
@@ -1133,7 +1219,7 @@
                                 ${imgUrl ? `
                                     <button
                                         type="button"
-                                        class="copy-url-btn inline-flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 -my-2 -mr-2 sm:my-0 sm:mr-0 rounded-lg hover:bg-[#ECF7F1] text-[#46505C] hover:text-[#146C43] transition-colors"
+                                        class="copy-url-btn inline-flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 -my-2 sm:my-0 rounded-lg hover:bg-[#ECF7F1] text-[#46505C] hover:text-[#146C43] transition-colors"
                                         data-url="${safeImg}"
                                         title="Salin URL gambar"
                                         aria-label="Salin URL gambar ${safeFilename}"
@@ -1144,6 +1230,21 @@
                                         </svg>
                                     </button>
                                 ` : ''}
+                                <button
+                                    type="button"
+                                    class="delete-ss-btn inline-flex items-center justify-center w-11 h-11 sm:w-8 sm:h-8 -my-2 -mr-2 sm:my-0 sm:mr-0 rounded-lg hover:bg-[#FFF1F4] text-[#525D6B] hover:text-[#B5143E] transition-colors"
+                                    data-id="${escapeHtml(String(ss.id))}"
+                                    data-delete-url="${escapeHtml(deleteEndpointTemplate.replace('999999999', String(ss.id)))}"
+                                    title="Hapus screenshot ini"
+                                    aria-label="Hapus screenshot ${safeFilename}"
+                                >
+                                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <polyline points="3 6 5 6 21 6"/>
+                                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                                        <path d="M10 11v6"/>
+                                        <path d="M14 11v6"/>
+                                    </svg>
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -1168,6 +1269,10 @@
                             notify('Gagal menyalin URL');
                         }
                     }
+                });
+                card.querySelector('.delete-ss-btn')?.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    handleDeleteScreenshot(card.querySelector('.delete-ss-btn'));
                 });
 
                 grid.prepend(card);
